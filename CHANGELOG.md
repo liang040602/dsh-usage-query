@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0
+
+- Fix Magpie upstream selection: when the active model carries an upstream
+  prefix (for example `anyrouter/gemini-4-neon`), never fall back to another
+  upstream account such as OpenCode Go.
+- Automatically discover custom upstream accounts behind Magpie from
+  `GET /v1/magpie/accounts` and probe them via Magpie's authenticated
+  `/v1/magpie/native/{provider}/...` passthrough without touching Magpie's
+  credential files on disk.
+- Add automatic relay & compatible API probing (`relay:auto`) for both Magpie
+  custom upstreams and direct DSH providers: supports One API / New API billing
+  (`/v1/dashboard/billing/subscription` + `/v1/dashboard/billing/usage`),
+  Sub2API `/v1/usage`, OpenRouter `/v1/credits`, DeepSeek `/user/balance`, and
+  Moonshot `/v1/users/me/balance`.
+- Recognize One API / New API's unlimited-key sentinel (`hard_limit_usd >=
+  99,999,999`) so unlimited keys show real server-reported key spend with an
+  Unlimited badge instead of a bogus $100M balance; finite-quota keys show
+  remaining balance and usage ring.
+- Auto-detect direct DSH providers from `llm-pi-ai`'s `baseURL` and reuse
+  same-origin `apiKeyEnv` safely without leaking credentials across origins.
+- Expand automated test suite to 72 checks (passing on Node 22 and Node 24).
+
 ## 0.3.0
 
 - Rename the plugin, npm package and GitHub repository to

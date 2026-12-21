@@ -15,6 +15,11 @@ export const SOURCE_CATALOG = Object.freeze([
     modes: Object.freeze(['quotas']),
   }),
   Object.freeze({
+    id: 'relay',
+    name: 'Relay / Compatible API',
+    modes: Object.freeze(['auto']),
+  }),
+  Object.freeze({
     id: 'deepseek',
     name: 'DeepSeek',
     modes: Object.freeze(['api', 'account']),
@@ -43,7 +48,7 @@ export const SOURCE_CATALOG = Object.freeze([
 
 export class SourceError extends Error {
   /**
-   * @param {'auth'|'http'|'parse'|'network'|'config'|'empty'} kind
+   * @param {'auth'|'http'|'parse'|'network'|'config'|'empty'|'unsupported'} kind
    * @param {string} message
    */
   constructor(kind, message) {
@@ -203,7 +208,7 @@ function normalizeFractionOrPercent(value) {
 }
 
 function sortWindows(windows) {
-  const rank = { '5h': 0, '1d': 1, '7d': 2, '30d': 3, month: 4, 'month-code': 5 }
+  const rank = { '5h': 0, '1d': 1, '7d': 2, '30d': 3, month: 4, 'month-code': 5, quota: 6 }
   return [...windows].sort((a, b) => (rank[a.id] ?? 99) - (rank[b.id] ?? 99))
 }
 
@@ -465,6 +470,294 @@ export async function readOpenAIOrganizationSpend({ apiKey, now, signal, fetchJs
   }
 }
 
+// ── Relay / OpenAI-compatible billing & quota adapters ──────────────────────
+
+/** One API / New API return 100,000,000 USD for tokens marked unlimited_quota. */
+const UNLIMITED_QUOTA_SENTINEL = 99_999_999
+const SAFE_PROVIDER_SLUG = /^[A-Za-z0-9._-]{1,64}$/
+const MAX_MAGPIE_NATIVE_PROBES = 12
+
+/**
+ * Parse classic One API / New API / OpenAI-compatible billing pair:
+ *   GET /v1/dashboard/billing/subscription -> hard_limit_usd (USD)
+ *   GET /v1/dashboard/billing/usage        -> total_usage (USD cents)
+ *
+ * Unlimited keys report hard_limit_usd = 100,000,000; never display that
+ * sentinel as a real balance. Show the real server-reported key spend instead.
+ */
+export function parseOpenAIBilling(subscriptionPayload, usagePayload) {
+  const sub = asRecord(subscriptionPayload)
+  const usage = asRecord(usagePayload)
+  if (sub === undefined || sub.error != null) {
+    throw new SourceError('parse', 'Billing subscription response is not valid')
+  }
+  if (usage === undefined || usage.error != null) {
+    throw new SourceError('parse', 'Billing usage response is not valid')
+  }
+  const limit = firstFinite([sub.hard_limit_usd, sub.system_hard_limit_usd, sub.soft_limit_usd])
+  const usedCents = toFiniteNumber(usage.total_usage)
+  if (limit === undefined || limit < 0 || usedCents === undefined || usedCents < 0) {
+    throw new SourceError('parse', 'Billing response contains no usable limit or usage')
+  }
+  const usedUsd = usedCents / 100
+  const accessUntil = toFiniteNumber(sub.access_until)
+  const expiresAt = accessUntil !== undefined && accessUntil > 0 ? normalizeResetAt(accessUntil) : undefined
+
+  if (limit >= UNLIMITED_QUOTA_SENTINEL) {
+    return {
+      protocol: 'new-api',
+      kind: 'billing',
+      windows: [],
+      keySpend: {
+        amount: usedUsd,
+        currency: 'USD',
+        unlimited: true,
+        ...(expiresAt === undefined ? {} : { expiresAt }),
+      },
+    }
+  }
+
+  const remaining = Math.max(0, limit - usedUsd)
+  const windows = limit > 0 ? [{ id: 'quota', usedPercent: clampPercent((usedUsd / limit) * 100) }] : []
+  return {
+    protocol: 'new-api',
+    kind: 'balance',
+    balance: {
+      amount: remaining,
+      currency: 'USD',
+      limit,
+      used: usedUsd,
+      ...(expiresAt === undefined ? {} : { expiresAt }),
+    },
+    windows,
+  }
+}
+
+function sub2ApiWindowId(name) {
+  const key = String(name ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_')
+  if (/^(five_?hour|fivehour|rolling|5h)$/.test(key)) return '5h'
+  if (/^(daily|day|1d)$/.test(key)) return '1d'
+  if (/^(weekly|week|seven_?day|7d)$/.test(key)) return '7d'
+  if (/^(monthly|month|30d)$/.test(key)) return '30d'
+  return undefined
+}
+
+/** Parse Sub2API and compatible /v1/usage responses (balance, key quota and/or windows). */
+export function parseSub2ApiUsage(payload) {
+  const root = asRecord(payload)
+  if (root === undefined || root.error != null || root.success === false || root.isValid === false) {
+    throw new SourceError('parse', 'Relay usage response is not valid')
+  }
+  const body = asRecord(root.data) ?? root
+  const rawCurrency = typeof body.currency === 'string' && body.currency.trim() !== ''
+    ? body.currency.trim().toUpperCase()
+    : (typeof root.currency === 'string' && root.currency.trim() !== '' ? root.currency.trim().toUpperCase() : 'USD')
+  const currency = rawCurrency === 'RMB' ? 'CNY' : rawCurrency
+
+  const found = new Map()
+  const subscription = asRecord(body.subscription)
+  if (subscription !== undefined) {
+    for (const [prefix, id] of [['daily', '1d'], ['weekly', '7d'], ['monthly', '30d']]) {
+      const used = toFiniteNumber(subscription[`${prefix}_usage_usd`] ?? subscription[`${prefix}_used`])
+      const limit = toFiniteNumber(subscription[`${prefix}_limit_usd`] ?? subscription[`${prefix}_limit`])
+      if (used !== undefined && used >= 0 && limit !== undefined && limit > 0 && limit < UNLIMITED_QUOTA_SENTINEL) {
+        const resetsAt = normalizeResetAt(subscription[`${prefix}_reset_at`] ?? subscription[`${prefix}_resets_at`])
+        found.set(id, { id, usedPercent: clampPercent((used / limit) * 100), ...(resetsAt === undefined ? {} : { resetsAt }) })
+      }
+    }
+  }
+  for (const container of [asRecord(body.windows), asRecord(body.usage), subscription, body]) {
+    if (container === undefined) continue
+    for (const [key, raw] of Object.entries(container)) {
+      const id = sub2ApiWindowId(key)
+      if (id === undefined || found.has(id)) continue
+      const entry = asRecord(raw)
+      if (entry === undefined) continue
+      const used = toFiniteNumber(entry.used ?? entry.usage)
+      const limit = toFiniteNumber(entry.limit ?? entry.total)
+      let percent
+      if (used !== undefined && used >= 0 && limit !== undefined && limit > 0 && limit < UNLIMITED_QUOTA_SENTINEL) {
+        percent = clampPercent((used / limit) * 100)
+      } else {
+        const rawPercent = normalizeFractionOrPercent(entry.utilization ?? entry.percent ?? entry.used_percentage)
+        if (rawPercent !== null) percent = rawPercent
+      }
+      if (percent === undefined) continue
+      const resetsAt = normalizeResetAt(entry.resetsAt ?? entry.resets_at ?? entry.reset_at ?? entry.resetTime)
+      found.set(id, { id, usedPercent: percent, ...(resetsAt === undefined ? {} : { resetsAt }) })
+    }
+  }
+
+  const unlimited = body.unlimited === true || body.unlimited_quota === true || root.unlimited === true
+  const remaining = firstFinite([body.remaining, body.balance, body.available_balance, body.credit_balance, body.remaining_quota, root.remaining, root.balance])
+  const limit = firstFinite([body.total, body.limit, body.quota, body.total_quota, root.total, root.limit])
+  const used = firstFinite([body.used, body.total_usage_usd, body.used_quota, root.used])
+
+  let balance
+  let keySpend
+  const isUnlimited = unlimited
+    || (remaining !== undefined && remaining >= UNLIMITED_QUOTA_SENTINEL)
+    || (limit !== undefined && limit >= UNLIMITED_QUOTA_SENTINEL)
+  if (!isUnlimited && remaining !== undefined && remaining >= 0) {
+    balance = {
+      amount: remaining,
+      currency,
+      ...(limit !== undefined && limit >= 0 && limit < UNLIMITED_QUOTA_SENTINEL ? { limit } : {}),
+      ...(used !== undefined && used >= 0 ? { used } : {}),
+    }
+  } else if (!isUnlimited && limit !== undefined && limit > 0 && used !== undefined && used >= 0) {
+    balance = { amount: Math.max(0, limit - used), currency, limit, used }
+  } else if (isUnlimited && used !== undefined && used >= 0) {
+    keySpend = { amount: used, currency, unlimited: true }
+  }
+
+  const windows = sortWindows(found.values())
+  if (windows.length === 0 && balance === undefined && keySpend === undefined) {
+    throw new SourceError('parse', 'Relay usage response contains no usable balance or quota window')
+  }
+  return {
+    protocol: 'sub2api',
+    kind: windows.length > 0 ? 'plan' : (balance ? 'balance' : 'billing'),
+    windows,
+    ...(balance === undefined ? {} : { balance }),
+    ...(keySpend === undefined ? {} : { keySpend }),
+  }
+}
+
+/** Parse OpenRouter /v1/credits or /v1/key responses. */
+export function parseOpenRouterCredits(payload) {
+  const root = asRecord(payload)
+  if (root === undefined || root.error != null) {
+    throw new SourceError('parse', 'OpenRouter credits response is not valid')
+  }
+  const data = asRecord(root.data) ?? root
+  const totalCredits = toFiniteNumber(data.total_credits)
+  const totalUsage = toFiniteNumber(data.total_usage)
+  if (totalCredits !== undefined && totalCredits >= 0 && totalUsage !== undefined && totalUsage >= 0) {
+    const remaining = Math.max(0, totalCredits - totalUsage)
+    const windows = totalCredits > 0 ? [{ id: 'quota', usedPercent: clampPercent((totalUsage / totalCredits) * 100) }] : []
+    return {
+      protocol: 'openrouter',
+      kind: 'balance',
+      balance: { amount: remaining, currency: 'USD', limit: totalCredits, used: totalUsage },
+      windows,
+    }
+  }
+  const limitRemaining = toFiniteNumber(data.limit_remaining)
+  const limit = toFiniteNumber(data.limit)
+  const usage = toFiniteNumber(data.usage)
+  if (limitRemaining !== undefined && limitRemaining >= 0) {
+    const windows = limit !== undefined && limit > 0 && usage !== undefined && usage >= 0
+      ? [{ id: 'quota', usedPercent: clampPercent((usage / limit) * 100) }]
+      : []
+    return {
+      protocol: 'openrouter',
+      kind: 'balance',
+      balance: {
+        amount: limitRemaining,
+        currency: 'USD',
+        ...(limit !== undefined && limit >= 0 ? { limit } : {}),
+        ...(usage !== undefined && usage >= 0 ? { used: usage } : {}),
+      },
+      windows,
+    }
+  }
+  if (data.limit === null && usage !== undefined && usage >= 0) {
+    return {
+      protocol: 'openrouter',
+      kind: 'billing',
+      windows: [],
+      keySpend: { amount: usage, currency: 'USD', unlimited: true },
+    }
+  }
+  throw new SourceError('parse', 'OpenRouter response contains no usable credits or usage')
+}
+
+function billingDateQuery(now) {
+  const date = new Date(typeof now === 'number' && Number.isFinite(now) ? now : Date.now())
+  const start = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1))
+  const end = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1))
+  const fmt = value => value.toISOString().slice(0, 10)
+  return `start_date=${fmt(start)}&end_date=${fmt(end)}`
+}
+
+/**
+ * Probe an OpenAI-compatible relay or custom API endpoint for a balance or quota
+ * reading. Tries One API / New API billing, Sub2API /v1/usage, OpenRouter
+ * credits, DeepSeek wallet, and Moonshot wallet. Refuses redirects so a relay
+ * cannot bounce an API key to a different host.
+ */
+export async function probeRelayUsage({ baseUrl, apiKey, now = Date.now(), signal, fetchImpl, timeoutMs, preferredProtocol } = {}) {
+  const base = stripApiVersion(baseUrl)
+  if (base === undefined) throw new SourceError('config', 'Relay usage probe requires an API base URL')
+  const fetchJson = createJsonFetcher({ fetchImpl, signal, timeoutMs })
+  const headers = { accept: 'application/json' }
+  if (typeof apiKey === 'string' && apiKey.trim() !== '') headers.authorization = `Bearer ${apiKey.trim()}`
+
+  const probes = [
+    {
+      id: 'new-api',
+      run: async () => {
+        const sub = await fetchJson({ url: `${base}/v1/dashboard/billing/subscription`, headers, redirect: 'error' })
+        // Validate subscription before issuing the second request so a 200 non-billing JSON stops immediately.
+        const subRecord = asRecord(sub)
+        if (subRecord === undefined || subRecord.error != null
+          || firstFinite([subRecord.hard_limit_usd, subRecord.system_hard_limit_usd, subRecord.soft_limit_usd]) === undefined) {
+          throw new SourceError('parse', 'Not a billing subscription response')
+        }
+        const usage = await fetchJson({
+          url: `${base}/v1/dashboard/billing/usage?${billingDateQuery(now)}`,
+          headers,
+          redirect: 'error',
+        })
+        return parseOpenAIBilling(sub, usage)
+      },
+    },
+    {
+      id: 'sub2api',
+      run: async () => parseSub2ApiUsage(await fetchJson({ url: `${base}/v1/usage`, headers, redirect: 'error' })),
+    },
+    {
+      id: 'openrouter',
+      run: async () => parseOpenRouterCredits(await fetchJson({ url: `${base}/v1/credits`, headers, redirect: 'error' })),
+    },
+    {
+      id: 'deepseek',
+      run: async () => {
+        const reading = parseDeepSeekBalance(await fetchJson({ url: `${base}/user/balance`, headers, redirect: 'error' }))
+        return { ...reading, protocol: 'deepseek', kind: 'balance' }
+      },
+    },
+    {
+      id: 'moonshot',
+      run: async () => {
+        const reading = parseMoonshotBalance(await fetchJson({ url: `${base}/v1/users/me/balance`, headers, redirect: 'error' }))
+        return { ...reading, protocol: 'moonshot', kind: 'balance' }
+      },
+    },
+  ]
+
+  const ordered = typeof preferredProtocol === 'string' && probes.some(probe => probe.id === preferredProtocol)
+    ? [probes.find(probe => probe.id === preferredProtocol), ...probes.filter(probe => probe.id !== preferredProtocol)]
+    : probes
+
+  const failures = []
+  for (const probe of ordered) {
+    if (signal?.aborted) throw new SourceError('network', 'Request cancelled')
+    try {
+      return await probe.run()
+    } catch (error) {
+      if (signal?.aborted) throw new SourceError('network', 'Request cancelled')
+      failures.push(error instanceof SourceError ? error : new SourceError('network', 'Network request failed'))
+    }
+  }
+
+  const authFailure = failures.find(failure => failure.kind === 'auth')
+  if (authFailure !== undefined) throw authFailure
+  if (failures.length > 0 && failures.every(failure => failure.kind === 'network')) throw failures[0]
+  throw new SourceError('unsupported', 'This API did not expose a recognized balance or quota endpoint')
+}
+
 // ── Magpie gateway ──────────────────────────────────────────────────────────
 
 const MAGPIE_WINDOW_IDS = new Map([
@@ -524,7 +817,7 @@ function parseMagpieWindow(raw, index) {
  * upstream accounts behind one DSH provider; each is kept separate so the UI can
  * choose the account named by the active model (for example opencode-go/model).
  */
-export function parseMagpieQuotas(payload) {
+export function parseMagpieQuotas(payload, { allowEmpty = false } = {}) {
   const root = asRecord(payload)
   if (root === undefined || !Array.isArray(root.data)) {
     throw new SourceError('parse', 'Magpie quota response contains no data list')
@@ -562,20 +855,112 @@ export function parseMagpieQuotas(payload) {
     if (item.last === true) account.last = true
     accounts.push(account)
   }
-  if (accounts.length === 0) {
+  if (accounts.length === 0 && !allowEmpty) {
     throw new SourceError('empty', 'Magpie has not reported any quota accounts yet')
   }
   return { windows: [], magpieAccounts: accounts }
 }
 
-/** Read the current account quotas from a local or remote Magpie gateway. */
-export async function readMagpieQuotas({ baseUrl, apiKey, signal, fetchImpl, timeoutMs, now: _now } = {}) {
+/**
+ * Extract active upstream providers from Magpie's GET /v1/magpie/accounts list.
+ * Used only to discover custom providers (such as One API / New API relays)
+ * that Magpie does not natively poll into /v1/magpie/quotas.
+ */
+export function parseMagpieAccountsList(payload) {
+  const root = asRecord(payload)
+  if (root === undefined || !Array.isArray(root.data)) return []
+  const seen = new Set()
+  const accounts = []
+  for (const raw of root.data) {
+    const item = asRecord(raw)
+    if (item === undefined || item.on === false) continue
+    const provider = typeof item.provider === 'string' ? item.provider.trim() : ''
+    if (!SAFE_PROVIDER_SLUG.test(provider) || seen.has(provider)) continue
+    seen.add(provider)
+    const name = typeof item.providerName === 'string' && item.providerName.trim() !== ''
+      ? item.providerName.trim()
+      : provider
+    accounts.push({ provider, name })
+  }
+  return accounts
+}
+
+/**
+ * Read the current account quotas from a local or remote Magpie gateway.
+ * Built-in accounts come from GET /v1/magpie/quotas; any active custom upstream
+ * listed in GET /v1/magpie/accounts without a native quota card is probed
+ * through Magpie's authenticated passthrough /v1/magpie/native/{provider}/...
+ * so relays such as AnyRouter (New API / One API) report real usage without
+ * reading Magpie's key files from disk.
+ */
+export async function readMagpieQuotas({ baseUrl, apiKey, signal, fetchImpl, timeoutMs, now = Date.now(), protocolCache } = {}) {
   const origin = (typeof baseUrl === 'string' && baseUrl.trim() !== '' ? baseUrl.trim() : MAGPIE_DEFAULT_BASE_URL).replace(/\/v\d+$/i, '').replace(/\/+$/, '')
   const fetchJson = createJsonFetcher({ fetchImpl, signal, timeoutMs })
   const headers = { accept: 'application/json' }
   if (typeof apiKey === 'string' && apiKey.trim() !== '') headers.authorization = `Bearer ${apiKey.trim()}`
   const payload = await fetchJson({ url: `${origin}/v1/magpie/quotas`, headers, redirect: 'error' })
-  return parseMagpieQuotas(payload)
+  const parsed = parseMagpieQuotas(payload, { allowEmpty: true })
+  const accounts = [...parsed.magpieAccounts]
+  const covered = new Set(accounts.map(account => account.provider.toLowerCase()))
+
+  let listed = []
+  try {
+    const accountsPayload = await fetchJson({ url: `${origin}/v1/magpie/accounts`, headers, redirect: 'error' })
+    listed = parseMagpieAccountsList(accountsPayload)
+  } catch {
+    // Older Magpie versions or minimal test fixtures may only serve /v1/magpie/quotas.
+  }
+
+  const uncovered = listed
+    .filter(account => !covered.has(account.provider.toLowerCase()))
+    .slice(0, MAX_MAGPIE_NATIVE_PROBES)
+
+  if (uncovered.length > 0) {
+    const probeTimeout = Math.min(timeoutMs ?? DEFAULT_TIMEOUT_MS, 8_000)
+    const probed = await Promise.all(uncovered.map(async account => {
+      const nativeBase = `${origin}/v1/magpie/native/${encodeURIComponent(account.provider)}`
+      const cacheKey = `${origin}|${account.provider}`
+      try {
+        const reading = await probeRelayUsage({
+          baseUrl: nativeBase,
+          apiKey,
+          now,
+          signal,
+          fetchImpl,
+          timeoutMs: probeTimeout,
+          preferredProtocol: protocolCache?.get(cacheKey),
+        })
+        if (typeof reading.protocol === 'string') protocolCache?.set(cacheKey, reading.protocol)
+        return {
+          provider: account.provider,
+          name: account.name,
+          kind: reading.kind ?? 'balance',
+          ...(typeof reading.protocol === 'string' ? { protocol: reading.protocol } : {}),
+          windows: Array.isArray(reading.windows) ? reading.windows : [],
+          ...(reading.balance === undefined ? {} : { balance: reading.balance }),
+          ...(reading.keySpend === undefined ? {} : { keySpend: reading.keySpend }),
+          source: 'native-probe',
+        }
+      } catch (error) {
+        if (signal?.aborted) throw error
+        const failure = error instanceof SourceError ? error : new SourceError('network', 'Network request failed')
+        return {
+          provider: account.provider,
+          name: account.name,
+          kind: failure.kind === 'unsupported' ? 'unsupported' : 'error',
+          windows: [],
+          error: { kind: failure.kind, detail: failure.message },
+          source: 'native-probe',
+        }
+      }
+    }))
+    accounts.push(...probed)
+  }
+
+  if (accounts.length === 0) {
+    throw new SourceError('empty', 'Magpie has not reported any quota accounts yet')
+  }
+  return { windows: [], magpieAccounts: accounts }
 }
 
 // ── HTTP transport ──────────────────────────────────────────────────────────
@@ -717,6 +1102,18 @@ export async function readHttpTarget(input) {
       now: input.now,
       signal,
       fetchJson,
+    })
+  }
+
+  if (sourceId === 'relay' && mode === 'auto') {
+    return probeRelayUsage({
+      baseUrl,
+      apiKey,
+      now: input.now,
+      signal,
+      fetchImpl: input.fetchImpl,
+      timeoutMs,
+      preferredProtocol: input.preferredProtocol,
     })
   }
 

@@ -128,6 +128,8 @@ export function createQuotaPulse(ctx, options = {}) {
   /** @type {Map<string, {reading: any, fetchedAt: number|null, attemptedAt: number, error: any|null}>} */
   const cache = new Map()
   const inFlight = new Map()
+  /** @type {Map<string, string>} */
+  const protocolCache = new Map()
 
   const getService = name => {
     try {
@@ -143,17 +145,18 @@ export function createQuotaPulse(ctx, options = {}) {
     if (nextFingerprint !== fingerprint) {
       fingerprint = nextFingerprint
       cache.clear()
+      protocolCache.clear()
     }
     currentConfig = normalized
   }
 
   /**
-   * DSH stores the actual endpoint of each model route in the `llm-pi-ai` row,
-   * which may be configured in a different layer than our plugin. Read its live
-   * config so a Magpie gateway on a non-default port is followed automatically.
-   * Absence or a malformed row degrades to the local default endpoint.
+   * DSH stores the actual endpoint and credential-ref name of each model route
+   * in the `llm-pi-ai` row, which may be configured in a different layer than
+   * our plugin. Read its live config (never raw secrets) so Magpie gateways and
+   * custom OpenAI-compatible relays are detected automatically.
    */
-  function readEndpointHints() {
+  function readProviderHints() {
     const hints = {}
     try {
       const editor = getService('configEditor')
@@ -162,9 +165,15 @@ export function createQuotaPulse(ctx, options = {}) {
       const config = plainConfig(entry?.fiber?.config ?? entry?.options?.config)
       if (isRecord(config?.providers)) {
         for (const [id, definition] of Object.entries(config.providers)) {
-          if (isRecord(definition) && typeof definition.baseURL === 'string' && definition.baseURL.trim() !== '') {
-            hints[id] = definition.baseURL.trim()
+          if (!isRecord(definition)) continue
+          const hint = {}
+          if (typeof definition.baseURL === 'string' && definition.baseURL.trim() !== '') {
+            hint.baseUrl = definition.baseURL.trim()
           }
+          if (isValidCredentialRef(definition.apiKeyEnv)) {
+            hint.apiKeyEnv = definition.apiKeyEnv
+          }
+          if (Object.keys(hint).length > 0) hints[id] = hint
         }
       }
     } catch {
@@ -183,13 +192,14 @@ export function createQuotaPulse(ctx, options = {}) {
     lifecycle.abort()
     cache.clear()
     inFlight.clear()
+    protocolCache.clear()
     if (typeof offVolatile === 'function') offVolatile()
   }
 
   function providerList() {
     const seen = new Set()
     const providers = []
-    const endpointHints = readEndpointHints()
+    const providerHints = readProviderHints()
     const llm = getService('llm')
     let listed
     try {
@@ -205,13 +215,18 @@ export function createQuotaPulse(ctx, options = {}) {
         id,
         name: typeof info?.name === 'string' && info.name.trim() !== '' ? info.name : id,
         active: true,
-        ...(typeof endpointHints[id] === 'string' ? { endpointHint: endpointHints[id] } : {}),
+        ...(providerHints[id] === undefined ? {} : { providerHint: providerHints[id] }),
       })
     }
     for (const id of Object.keys(currentConfig.providers)) {
       if (seen.has(id)) continue
       seen.add(id)
-      providers.push({ id, name: id, active: false })
+      providers.push({
+        id,
+        name: id,
+        active: false,
+        ...(providerHints[id] === undefined ? {} : { providerHint: providerHints[id] }),
+      })
     }
     return providers
   }
@@ -379,7 +394,7 @@ export function createQuotaPulse(ctx, options = {}) {
   }
 
   async function providerState(provider, force) {
-    const resolved = resolveProvider(provider.id, currentConfig, provider.endpointHint)
+    const resolved = resolveProvider(provider.id, currentConfig, provider.providerHint)
     const common = { id: provider.id, name: provider.name, active: provider.active }
     if (resolved.status !== 'ready') {
       return { ...common, status: resolved.status, reason: resolved.reason, sourceId: resolved.sourceId ?? null, mode: resolved.mode ?? null, target: resolved.target }
@@ -447,9 +462,11 @@ export function createQuotaPulse(ctx, options = {}) {
         entry = await refresh(key, () => readMagpieQuotas({
           ...(endpoint === undefined ? {} : { baseUrl: endpoint }),
           ...(configured ? { apiKey: credential.value } : {}),
+          now: now(),
           signal: lifecycle.signal,
           fetchImpl,
           timeoutMs,
+          protocolCache,
         }))
       }
       const reading = entryView(entry)
@@ -495,16 +512,24 @@ export function createQuotaPulse(ctx, options = {}) {
     ]))
     let entry = cache.get(key)
     if (!fresh(entry, force)) {
-      entry = await refresh(key, () => readHttpTarget({
-        sourceId: resolved.sourceId,
-        mode: resolved.mode,
-        apiKey: credential.value,
-        ...(resolved.baseUrl === undefined ? {} : { baseUrl: resolved.baseUrl }),
-        now: now(),
-        signal: lifecycle.signal,
-        fetchImpl,
-        timeoutMs,
-      }))
+      const protoKey = resolved.sourceId === 'relay' ? (resolved.baseUrl ?? '') : undefined
+      entry = await refresh(key, async () => {
+        const reading = await readHttpTarget({
+          sourceId: resolved.sourceId,
+          mode: resolved.mode,
+          apiKey: credential.value,
+          ...(resolved.baseUrl === undefined ? {} : { baseUrl: resolved.baseUrl }),
+          ...(protoKey === undefined ? {} : { preferredProtocol: protocolCache.get(protoKey) }),
+          now: now(),
+          signal: lifecycle.signal,
+          fetchImpl,
+          timeoutMs,
+        })
+        if (protoKey !== undefined && typeof reading?.protocol === 'string') {
+          protocolCache.set(protoKey, reading.protocol)
+        }
+        return reading
+      })
     }
     const reading = entryView(entry)
     if (reading !== undefined) {

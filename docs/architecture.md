@@ -13,11 +13,15 @@ database.
   Vendor endpoints are isolated in adapters. The OpenAI Admin adapter is fixed to
   `https://api.openai.com/v1/organization/costs`, rejects redirects, reads every
   page, and returns a number only after all pages pass validation.
-- The Magpie adapter reads `GET /v1/magpie/quotas` at the gateway origin. Its
-  parser keeps each upstream account separate and normalizes Magpie windows and
-  localized balance strings. The host service reads the `baseURL` hints of live
-  `llm-pi-ai` providers through `configEditor`, so the local gateway port follows
-  DSH configuration. Loopback gateways work without a gateway key; a configured
+- The Magpie adapter reads `GET /v1/magpie/quotas` and `GET /v1/magpie/accounts`
+  at the gateway origin. Built-in accounts come from `/v1/magpie/quotas`; active
+  custom upstreams (such as New API / One API / Sub2API relays) are probed
+  through Magpie's authenticated `/v1/magpie/native/{provider}/...` passthrough
+  without reading Magpie's key files from disk.
+- The host service reads live `baseURL` and `apiKeyEnv` names from `llm-pi-ai`
+  through `configEditor` (never raw secrets), so official hosts and compatible
+  relays (`relay:auto`) are auto-detected while enforcing same-origin credential
+  ownership. Loopback Magpie gateways work without a gateway key; a configured
   `MAGPIE_GATEWAY_KEY` is forwarded as a Bearer token, and remote gateways need
   their own credential name.
 - `src/host/service.js` owns credential selection, the in-memory reading cache,
@@ -40,9 +44,10 @@ identity and cannot resurrect the previous account's reading.
 
 - `conversation.input.dock` (`id: usage-query`, order 160): a compact account
   strip above the composer. It selects the provider from the session's
-  `modelSelection` projection and renders a cached reading. For Magpie, the
-  model id's upstream prefix selects the matching quota account; otherwise the
-  last-served account is used.
+  `modelSelection` projection and renders a cached reading. For Magpie, a model
+  id carrying an upstream prefix (e.g. `anyrouter/gemini-4-neon`) strictly
+  matches that upstream account and never falls back to a different provider;
+  only a bare model id without a prefix falls back to the last-served account.
 - `settings.section` (`id: usage-query`, order 45): the settings page under
   **Settings → Usage Query**.
 - `plugins.row.config` (`key: dsh-usage-query#usage-query`): the same settings

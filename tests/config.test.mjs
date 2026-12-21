@@ -132,8 +132,9 @@ test('unavailable or unknown providers are reported without inventing a source',
   assert.equal(openai.reason, 'capability-unavailable')
   assert.equal(resolveProvider('openai-official', config).sourceId, 'openai')
   const gateway = resolveProvider('my-sub2api', config)
-  assert.equal(gateway.status, 'unsupported')
-  assert.equal(gateway.reason, 'gateway-unsupported')
+  assert.equal(gateway.status, 'unconfigured')
+  assert.equal(gateway.reason, 'needs-endpoint')
+  assert.equal(gateway.sourceId, 'relay')
   const unknown = resolveProvider('mystery-model', config)
   assert.equal(unknown.status, 'unconfigured')
   assert.equal(unknown.reason, 'unknown-source')
@@ -239,4 +240,47 @@ test('Magpie gateway can use a local override without a key, but remote override
   const hintedRemote = resolveProvider('magpie', defaults(), 'https://remote.example/v1')
   assert.equal(hintedRemote.baseUrl, 'https://remote.example')
   assert.deepEqual(hintedRemote.credentialRefs, [])
+})
+
+test('DSH provider baseURL and apiKeyEnv auto-detect relays and official hosts safely', () => {
+  const config = defaults()
+  const anyrouter = resolveProvider('my-deepseek-proxy', config, {
+    baseUrl: 'https://anyrouter.top/v1',
+    apiKeyEnv: 'ANYROUTER_API_KEY',
+  })
+  assert.equal(anyrouter.status, 'ready')
+  assert.equal(anyrouter.sourceId, 'relay')
+  assert.equal(anyrouter.mode, 'auto')
+  assert.equal(anyrouter.baseUrl, 'https://anyrouter.top/v1')
+  assert.deepEqual(anyrouter.credentialRefs, ['ANYROUTER_API_KEY'])
+
+  // Official vendor hosts are recognized even behind an arbitrary provider id.
+  const customDs = resolveProvider('corp-llm', config, {
+    baseUrl: 'https://api.deepseek.com/v1',
+    apiKeyEnv: 'CORP_DS_KEY',
+  })
+  assert.equal(customDs.sourceId, 'deepseek')
+  assert.equal(customDs.mode, 'api')
+  assert.deepEqual(customDs.credentialRefs, ['CORP_DS_KEY', 'DEEPSEEK_API_KEY'])
+
+  const kimiCode = resolveProvider('my-kimi', config, { baseUrl: 'https://api.kimi.com/coding', apiKeyEnv: 'KIMI_KEY' })
+  assert.equal(kimiCode.sourceId, 'kimi')
+  assert.equal(kimiCode.mode, 'coding-plan')
+
+  // Official OpenAI host stays informational even with an inference apiKeyEnv.
+  const officialOpenAI = resolveProvider('any-name', config, { baseUrl: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY' })
+  assert.equal(officialOpenAI.status, 'unsupported')
+  assert.equal(officialOpenAI.reason, 'capability-unavailable')
+
+  // Overriding baseUrl to another host never leaks the DSH provider's apiKeyEnv.
+  const overridden = normalizeConfig({
+    providers: { 'my-relay': { target: 'relay:auto', baseUrl: 'https://other-host.example/v1' } },
+  })
+  const isolated = resolveProvider('my-relay', overridden, {
+    baseUrl: 'https://anyrouter.top/v1',
+    apiKeyEnv: 'ANYROUTER_API_KEY',
+  })
+  assert.equal(isolated.status, 'ready')
+  assert.equal(isolated.baseUrl, 'https://other-host.example/v1')
+  assert.deepEqual(isolated.credentialRefs, [])
 })

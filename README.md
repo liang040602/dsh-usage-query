@@ -10,7 +10,8 @@ English | [中文](README.zh.md)
 
 - **One line above the composer.** Shows the provider, balance or used percentages, SVG progress rings, and reset countdowns. Rings turn amber at the warning threshold and red at the critical threshold.
 - **Works with what DSH already has.** Known provider ids are auto-detected and use DSH's credential store and environment fallback. `deepseek-account` reads the account you signed into in DSH without asking for an API key.
-- **Magpie behind one route.** `magpie`, `magpie-responses` and `magpie-anthropic` are auto-detected. The strip shows the upstream quota or balance that matches the active model's provider prefix (for example `opencode-go/...` shows OpenCode Go), while Settings lists every account Magpie reports. A local Magpie needs no key, and the gateway address follows the provider's DSH `baseURL`.
+- **Automatic API & relay detection.** Detects official hosts and OpenAI-compatible relays (New API / One API / AnyRouter, Sub2API, OpenRouter, DeepSeek, Moonshot) directly from the provider's DSH `baseURL` and `apiKeyEnv`.
+- **Magpie behind one route.** `magpie`, `magpie-responses` and `magpie-anthropic` are auto-detected. Built-in accounts come from Magpie's `/v1/magpie/quotas`; custom upstreams in `/v1/magpie/accounts` (such as AnyRouter / New API) are automatically probed via Magpie's authenticated `/v1/magpie/native/{provider}/...` passthrough. The status strip strictly matches the active model's upstream prefix (never showing another provider's quota when you switch models), while Settings lists every account.
 - **Per-provider control.** Choose auto-detect, a specific source/mode, or hide a provider. Override a credential name or endpoint when needed.
 - **Keys stay on the host.** The browser receives only sanitized readings and credential *status*; key values never appear in config, RPC state, logs or rendered HTML. Keys can be stored from the settings page through DSH's credential service.
 - **Honest stale state.** If a later refresh fails under the same account identity, the last successful reading stays visible with a stale marker and the failure reason in its tooltip. A different account or token can never reuse the previous account's reading.
@@ -21,7 +22,8 @@ English | [中文](README.zh.md)
 
 | Source | Mode | What is shown | Default credential names |
 |---|---|---|---|
-| Magpie gateway | `magpie:quotas` | Account quota windows and balances reported by Magpie for the active model's upstream provider (all reported accounts in Settings) | none on localhost; DSH's `MAGPIE_GATEWAY_KEY` is forwarded if present. A remote gateway needs its own credential name |
+| Magpie gateway | `magpie:quotas` | Built-in Magpie quotas/balances plus auto-probed custom upstream relays (e.g. New API / One API / Sub2API) matched to the active model prefix | none on localhost; DSH's `MAGPIE_GATEWAY_KEY` is forwarded if present. A remote gateway needs its own credential name |
+| Relay / Compatible API | `relay:auto` | Auto-probes New API / One API billing, Sub2API `/v1/usage`, OpenRouter credits, DeepSeek and Moonshot balance endpoints | reuses the DSH provider's `apiKeyEnv` when using the same origin; a custom override needs its own credential name |
 | DeepSeek | `deepseek:account` | Topped-up plus bonus wallets from the DSH account sign-in, in CNY or USD | none — uses the DSH account |
 | DeepSeek | `deepseek:api` | API-key wallet balance and its topped-up / granted breakdown | `DEEPSEEK_API_KEY` |
 | z.ai / Zhipu GLM | `zai:coding-plan` | 5-hour and 7-day used percentages with reset times | `ZAI_API_KEY`, `GLM_API_KEY`, `ZHIPU_API_KEY` |
@@ -30,7 +32,7 @@ English | [中文](README.zh.md)
 | OpenCode Zen Go | `opencode:coding-plan` | Rolling 5-hour, weekly and monthly used percentages | `OPENCODE_GO_API_KEY`, `OPENCODE_API_KEY` |
 | OpenAI | `openai:admin` | Whole organization's reported USD spend for the current UTC month, using a dedicated Admin key | none — a credential name must be set explicitly |
 
-Unknown providers show a short prompt to choose a source. Sub2API gateways are not supported in this version. OpenAI official ordinary API keys do not expose a usable balance endpoint here; the optional `openai:admin` mode reads organization Costs API data and is **spend, not a balance or a remaining budget**.
+Unknown providers without an API base URL show a short prompt to choose a source. OpenAI official ordinary API keys do not expose a usable balance endpoint here; the optional `openai:admin` mode reads organization Costs API data and is **spend, not a balance or a remaining budget**.
 
 See [docs/architecture.md](docs/architecture.md) for the code map and API surface.
 
@@ -48,10 +50,10 @@ From the GitHub repository (source is already ready to run; no build step):
 dsh plugin --profile web add github:liang040602/dsh-usage-query
 ```
 
-Or install the prebuilt tarball attached to the [v0.3.0 release](https://github.com/liang040602/dsh-usage-query/releases/tag/v0.3.0):
+Or install the prebuilt tarball attached to the [v0.4.0 release](https://github.com/liang040602/dsh-usage-query/releases/tag/v0.4.0):
 
 ```sh
-dsh plugin --profile web add https://github.com/liang040602/dsh-usage-query/releases/download/v0.3.0/dsh-usage-query-0.3.0.tgz
+dsh plugin --profile web add https://github.com/liang040602/dsh-usage-query/releases/download/v0.4.0/dsh-usage-query-0.4.0.tgz
 ```
 
 For DSH Desktop, open **Plugins → Add plugin** and enter the GitHub address or the release tarball URL, then install/enable it. On this machine the plugin is already installed from its local checkout for testing. (The package name is `dsh-usage-query`; an npm publication is optional and is not required for either install route above.)
@@ -121,9 +123,9 @@ The Settings page writes configuration through DSH's `configEditor`, so a reject
 
 - Only the current reading is kept, in memory, and only for the life of the host process. There is no history, chart, budget, alert push or per-turn cost attribution.
 - One reading per provider route; multiple routes that resolve to the same source and credential share a cached reading.
-- Automatic source detection uses the provider id. A provider with an unusual id needs a manual source choice; its DSH provider definition's endpoint is not inspected.
+- Automatic source detection inspects the provider's DSH `baseURL` (falling back to provider id). For One API / New API relays whose API key has unlimited quota (`hard_limit_usd = 100,000,000`), the relay does not expose the account wallet total to that key, so Usage Query displays the relay-reported key spend with an Unlimited label instead of a fabricated $100M balance. Setting a finite quota limit on the key in the relay panel enables remaining-balance and percentage display.
 - `z.ai / GLM` quota, `Kimi Code` quota and `OpenCode Zen Go` quota endpoints are provider-side usage interfaces that can change. A parse error leaves any last successful reading marked stale rather than showing invented numbers.
-- Magpie readings come from the quota/balance cards Magpie has collected at `GET /v1/magpie/quotas`; they are not per-request token or cost statistics. If Magpie has not collected a provider's quota yet, configure or refresh that account in Magpie first. The status line matches the model's upstream prefix and falls back to Magpie's last-served account; the plugin never estimates a missing quota.
+- Magpie readings combine `GET /v1/magpie/quotas` with native probing of active custom accounts listed by `GET /v1/magpie/accounts`. When the active model carries an upstream prefix (such as `anyrouter/...`), the status strip strictly matches that upstream and reports "No balance API" or "No quota" if unavailable, rather than displaying another upstream's quota.
 - The settings page needs DSH Web/Desktop. This package was built and registered on DSH `0.3.0-rc.3`; it has not been verified on older or newer DSH releases.
 - Live provider accounts were not called by the automated test suite. Fixture tests do not guarantee a particular vendor account's response shape or current pricing.
 
@@ -131,7 +133,7 @@ The Settings page writes configuration through DSH's `configEditor`, so a reject
 
 ```sh
 npm install
-npm run check       # syntax checks + 64 tests
+npm run check       # syntax checks + 72 tests
 npm pack --dry-run  # inspect the published file set
 ```
 

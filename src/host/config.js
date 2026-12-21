@@ -20,6 +20,7 @@ export const TARGET_OPTIONS = Object.freeze([
   Object.freeze({ value: 'kimi:coding-plan', sourceId: 'kimi', mode: 'coding-plan' }),
   Object.freeze({ value: 'opencode:coding-plan', sourceId: 'opencode', mode: 'coding-plan' }),
   Object.freeze({ value: 'magpie:quotas', sourceId: 'magpie', mode: 'quotas' }),
+  Object.freeze({ value: 'relay:auto', sourceId: 'relay', mode: 'auto' }),
   Object.freeze({ value: 'openai:admin', sourceId: 'openai', mode: 'admin' }),
 ])
 
@@ -236,32 +237,78 @@ const PROVIDER_HINTS = Object.freeze([
   // A Magpie route can front any vendor, so its gateway name comes before
   // vendor hints. Its model ids carry the upstream provider that owns the quota.
   Object.freeze({ sourceId: 'magpie', pattern: /(?:^|[-_ ])magpie(?:$|[-_ ])/ }),
-  Object.freeze({ sourceId: 'sub2api', pattern: /sub-?2-?api/ }),
+  Object.freeze({ sourceId: 'relay', pattern: /(?:sub-?2-?api|one-?api|new-?api|anyrouter|openrouter)/ }),
   Object.freeze({ sourceId: 'zai', pattern: /(zai|zhipu|bigmodel|glm)/ }),
   Object.freeze({ sourceId: 'kimi', pattern: /(kimi|moonshot)/ }),
   Object.freeze({ sourceId: 'opencode', pattern: /opencode/ }),
   Object.freeze({ sourceId: 'deepseek', pattern: /deepseek/ }),
 ])
 
-export function suggestSourceId(providerId) {
+const HOST_HINTS = Object.freeze([
+  Object.freeze({ sourceId: 'deepseek', pattern: /(^|\.)api\.deepseek\.com$/ }),
+  Object.freeze({ sourceId: 'zai', pattern: /(^|\.)(api\.z\.ai|open\.bigmodel\.cn|bigmodel\.cn)$/ }),
+  Object.freeze({ sourceId: 'kimi', pattern: /(^|\.)(api\.kimi\.(com|ai)|api\.moonshot\.(cn|ai)|moonshot\.cn)$/ }),
+  Object.freeze({ sourceId: 'opencode', pattern: /(^|\.)opencode\.ai$/ }),
+])
+
+/** Exact official OpenAI API host only: third-party compatible relays do not match. */
+export function isOfficialOpenAIEndpoint(baseUrl) {
+  if (typeof baseUrl !== 'string' || baseUrl.trim() === '') return false
+  try {
+    const url = new URL(baseUrl.trim())
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname.toLowerCase() === 'api.openai.com'
+  } catch {
+    return false
+  }
+}
+
+export function suggestSourceId(providerId, baseUrl) {
   const normalized = providerId.trim().toLowerCase()
+  // Magpie runs on localhost or a private LAN address, so its route id identifies
+  // the gateway regardless of host.
+  if (PROVIDER_HINTS[0].pattern.test(normalized)) return 'magpie'
+  if (isOfficialOpenAIEndpoint(baseUrl)) return 'openai'
+  if (typeof baseUrl === 'string' && baseUrl.trim() !== '') {
+    try {
+      const host = new URL(baseUrl.trim()).hostname.toLowerCase()
+      for (const hint of HOST_HINTS) {
+        if (hint.pattern.test(host)) return hint.sourceId
+      }
+      // Any other configured API URL (such as anyrouter.top, New API, One API,
+      // Sub2API or OpenRouter) is owned by that relay, even if the provider id
+      // mentions a model vendor such as "deepseek" or "claude".
+      return 'relay'
+    } catch {
+      // Invalid endpoint text falls back to provider-id checks below.
+    }
+  }
   for (const hint of PROVIDER_HINTS) {
     if (hint.pattern.test(normalized)) return hint.sourceId
   }
   return normalized === 'openai' || normalized === 'openai-official' || normalized === 'openai-api' ? 'openai' : null
 }
 
-function kimiMode(providerId) {
+function kimiMode(providerId, endpoint) {
+  if (typeof endpoint === 'string' && endpoint.trim() !== '') {
+    try {
+      const host = new URL(endpoint.trim()).hostname.toLowerCase()
+      if (host === 'api.kimi.com' || host === 'api.kimi.ai') return 'coding-plan'
+      if (host === 'api.moonshot.cn' || host === 'api.moonshot.ai') return 'api'
+    } catch {
+      // Fall back to provider-id matching.
+    }
+  }
   return /(?:^|[^a-z])kimi[-_ ]?(?:for[-_ ]?coding|coding|code)(?:$|[^a-z])/i.test(providerId)
     ? 'coding-plan'
     : 'api'
 }
 
-function autoMode(sourceId, providerId) {
+function autoMode(sourceId, providerId, endpoint) {
   if (sourceId === 'magpie') return 'quotas'
+  if (sourceId === 'relay') return 'auto'
   if (sourceId === 'deepseek') return providerId === 'deepseek-account' ? 'account' : 'api'
   if (sourceId === 'zai') return 'coding-plan'
-  if (sourceId === 'kimi') return kimiMode(providerId)
+  if (sourceId === 'kimi') return kimiMode(providerId, endpoint)
   if (sourceId === 'opencode') return 'coding-plan'
   return null
 }
@@ -278,13 +325,23 @@ function usesVendorDefaultRefs(sourceId, endpoint) {
  * Resolution never reads credentials. It decides which credential names may be
  * tried and refuses to pair vendor-default names with a custom endpoint.
  */
-export function resolveProvider(provider, config, endpointHint) {
+export function resolveProvider(provider, config, providerHint) {
   const providerId = typeof provider === 'string' ? provider : ''
   const entry = own(config.providers, providerId) ?? normalizeProviderSetting(undefined)
   const target = TARGET_VALUES.includes(entry.target) ? entry.target : 'auto'
   if (target === 'hidden') {
     return { provider: providerId, target, status: 'hidden', reason: 'hidden' }
   }
+
+  const rawHintBase = typeof providerHint === 'string'
+    ? providerHint
+    : (isRecord(providerHint) && typeof providerHint.baseUrl === 'string' ? providerHint.baseUrl : undefined)
+  const normalizedHintBase = rawHintBase === undefined ? '' : normalizeEndpoint(rawHintBase)
+  const hintBaseUrl = typeof normalizedHintBase === 'string' && normalizedHintBase !== '' ? normalizedHintBase : undefined
+  const hintApiKeyEnv = isRecord(providerHint) && isValidCredentialRef(providerHint.apiKeyEnv)
+    ? providerHint.apiKeyEnv
+    : undefined
+  const effectiveEndpoint = entry.baseUrl ?? hintBaseUrl
 
   let sourceId = null
   let mode = null
@@ -295,15 +352,12 @@ export function resolveProvider(provider, config, endpointHint) {
     mode = explicit.mode
     reason = 'configured'
   } else {
-    const hinted = suggestSourceId(providerId)
+    const hinted = suggestSourceId(providerId, providerId === 'deepseek-account' ? undefined : effectiveEndpoint)
     if (hinted === null) {
       return { provider: providerId, target, status: 'unconfigured', reason: 'unknown-source', sourceId: null, mode: null }
     }
-    if (hinted === 'sub2api') {
-      return { provider: providerId, target, status: 'unsupported', reason: 'gateway-unsupported', sourceId: null, mode: null }
-    }
     sourceId = hinted
-    mode = autoMode(sourceId, providerId)
+    mode = autoMode(sourceId, providerId, effectiveEndpoint)
     if (mode === null) {
       return {
         provider: providerId,
@@ -335,19 +389,45 @@ export function resolveProvider(provider, config, endpointHint) {
     // Magpie's model routes and admin quotas share one origin. DSH already
     // knows that origin as the provider's baseURL (`.../v1` for its OpenAI
     // routes), so follow the live DSH configuration instead of hard-coding a port.
-    const hinted = typeof endpointHint === 'string' ? normalizeEndpoint(endpointHint) : null
-    const configured = baseUrl ?? hinted ?? MAGPIE_DEFAULT_BASE_URL
+    const configured = baseUrl ?? hintBaseUrl ?? MAGPIE_DEFAULT_BASE_URL
     baseUrl = originOf(configured) ?? originOf(MAGPIE_DEFAULT_BASE_URL)
+  } else if (sourceId === 'relay') {
+    baseUrl = baseUrl ?? hintBaseUrl
+    if (baseUrl === undefined) {
+      return {
+        provider: providerId,
+        target,
+        status: 'unconfigured',
+        reason: 'needs-endpoint',
+        sourceId: 'relay',
+        mode: 'auto',
+      }
+    }
+  } else if (baseUrl === undefined && hintBaseUrl !== undefined && isOfficialOpenAIEndpoint(hintBaseUrl) === false) {
+    // Follow a DSH provider's declared regional or compatible baseURL when the
+    // user has not pinned one in Usage Query settings.
+    baseUrl = hintBaseUrl
   }
+
+  // Only reuse a DSH provider's own `apiKeyEnv` when the request still goes to
+  // the same origin that DSH already sends that credential to.
+  const sameOwnerOrigin = !entry.baseUrl
+    || (hintBaseUrl !== undefined && originOf(entry.baseUrl) === originOf(hintBaseUrl))
+
   let credentialRefs
   if (target === 'openai:admin') {
     credentialRefs = entry.credentialRef ? [entry.credentialRef] : []
   } else if (entry.credentialRef) {
     credentialRefs = [entry.credentialRef]
-  } else if (usesVendorDefaultRefs(sourceId, baseUrl)) {
-    credentialRefs = [...(SOURCE_DEFAULT_REFS[sourceId]?.[mode] ?? [])]
   } else {
-    credentialRefs = []
+    const refs = []
+    if (hintApiKeyEnv !== undefined && sameOwnerOrigin) refs.push(hintApiKeyEnv)
+    if (usesVendorDefaultRefs(sourceId, baseUrl)) {
+      for (const fallback of SOURCE_DEFAULT_REFS[sourceId]?.[mode] ?? []) {
+        if (!refs.includes(fallback)) refs.push(fallback)
+      }
+    }
+    credentialRefs = refs
   }
 
   return {
@@ -365,6 +445,7 @@ export function resolveProvider(provider, config, endpointHint) {
 
 export const SOURCE_MODES = Object.freeze({
   magpie: Object.freeze(['quotas']),
+  relay: Object.freeze(['auto']),
   deepseek: Object.freeze(['api', 'account']),
   zai: Object.freeze(['coding-plan']),
   kimi: Object.freeze(['api', 'coding-plan']),
@@ -374,6 +455,7 @@ export const SOURCE_MODES = Object.freeze({
 
 export const SOURCE_DEFAULT_REFS = Object.freeze({
   magpie: Object.freeze({ quotas: Object.freeze(['MAGPIE_GATEWAY_KEY']) }),
+  relay: Object.freeze({ auto: Object.freeze([]) }),
   deepseek: Object.freeze({ api: Object.freeze(['DEEPSEEK_API_KEY']), account: Object.freeze([]) }),
   zai: Object.freeze({ 'coding-plan': Object.freeze(['ZAI_API_KEY', 'GLM_API_KEY', 'ZHIPU_API_KEY']) }),
   kimi: Object.freeze({

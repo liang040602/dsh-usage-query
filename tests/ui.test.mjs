@@ -426,6 +426,10 @@ test('settings show every Magpie upstream quota without requiring a local gatewa
         ],
       },
       { provider: 'stepfun-cn', name: 'StepFun (China)', kind: 'balance', windows: [], balance: { amount: 12.54, currency: 'CNY' } },
+      {
+        provider: 'anyrouter', name: 'anyrouter', kind: 'billing', protocol: 'new-api', windows: [],
+        keySpend: { amount: 7.49, currency: 'USD', unlimited: true }, source: 'native-probe',
+      },
     ],
     fetchedAt: Date.now(), stale: false,
   }
@@ -455,6 +459,9 @@ test('settings show every Magpie upstream quota without requiring a local gatewa
     assert.match(card.textContent, /26%/)
     assert.match(card.textContent, /95%/)
     assert.match(card.textContent, /¥12\.54/)
+    assert.match(card.textContent, /anyrouter/)
+    assert.match(card.textContent, /\$7\.49/)
+    assert.match(card.textContent, /Unlimited/)
     assert.match(card.textContent, /Gateway quotas/)
     assert.match(card.textContent, /Magpie gateway/)
     assert.equal(card.textContent.includes('Not configured'), false)
@@ -462,9 +469,10 @@ test('settings show every Magpie upstream quota without requiring a local gatewa
     const select = card.querySelector('select')
     assert.equal(select.value, 'auto')
     assert.equal([...select.options].some(option => option.value === 'magpie:quotas'), true)
+    assert.equal([...select.options].some(option => option.value === 'relay:auto'), true)
     const details = card.querySelector('details')
     details.open = true
-    assert.match(details.textContent, /Reads quotas directly from the Magpie gateway/)
+    assert.match(details.textContent, /Reads quotas from Magpie and automatically probes custom upstream relays/)
     const urlInput = [...details.querySelectorAll('input')].find(input => input.type === 'url')
     assert.ok(urlInput)
     assert.equal(urlInput.placeholder, 'http://127.0.0.1:3425')
@@ -479,7 +487,9 @@ test('settings show every Magpie upstream quota without requiring a local gatewa
     assert.match(zhCard.textContent, /网关配额/)
     assert.match(zhCard.textContent, /OpenCode Go/)
     assert.match(zhCard.textContent, /StepFun \(China\)/)
-    assert.match(zhCard.textContent, /直接读取 DSH 所用 Magpie 网关的配额/)
+    assert.match(zhCard.textContent, /anyrouter/)
+    assert.match(zhCard.textContent, /无限额度/)
+    assert.match(zhCard.textContent, /直接读取 Magpie 网关配额/)
   } finally {
     await act(async () => root.unmount())
     mounted?.dispose()

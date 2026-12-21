@@ -340,9 +340,53 @@ test('Magpie provider chooses the upstream quota account named by the active mod
   assert.equal(stepfun.includes('7d'), false, 'quota windows of a different upstream account stay hidden')
   assert.equal(stepfun.includes('30d'), false)
 
-  const fallback = renderStatus(mounted, data, { next: { provider: 'magpie', model: 'unknown-upstream/model' } })
-  assert.match(fallback, /OpenCode Go/, 'without a provider prefix, fall back to Magpie last-served account')
+  const unmatched = renderStatus(mounted, data, { next: { provider: 'magpie', model: 'unknown-upstream/model' } })
+  assert.match(unmatched, /unknown-upstream/)
+  assert.match(unmatched, /No quota for unknown-upstream/)
+  assert.equal(unmatched.includes('OpenCode Go'), false, 'must never display OpenCode Go when switched to another upstream')
+  assert.equal(unmatched.includes('95%'), false)
+
+  const fallback = renderStatus(mounted, data, { next: { provider: 'magpie', model: 'deepseek-chat' } })
+  assert.match(fallback, /OpenCode Go/)
   assert.match(fallback, /95%/)
+  mounted.dispose()
+})
+
+test('Magpie and direct relays render New API unlimited spend, finite balance, and unsupported upstream states', () => {
+  const mounted = mountClient()
+  const data = magpieStatusData()
+  data.providers[0].reading.magpieAccounts.push(
+    {
+      provider: 'anyrouter', name: 'anyrouter', kind: 'billing', protocol: 'new-api', windows: [],
+      keySpend: { amount: 7.49, currency: 'USD', unlimited: true }, source: 'native-probe',
+    },
+    {
+      provider: 'limited-relay', name: 'Limited Relay', kind: 'balance', protocol: 'new-api',
+      balance: { amount: 44.13, currency: 'USD', limit: 50, used: 5.87 },
+      windows: [{ id: 'quota', usedPercent: 11.7 }],
+    },
+    {
+      provider: 'plain-relay', name: 'Plain Relay', kind: 'unsupported', windows: [],
+      error: { kind: 'unsupported', detail: 'No balance endpoint' },
+    },
+  )
+
+  const anyrouter = renderStatus(mounted, data, { next: { provider: 'magpie', model: 'anyrouter/gemini-4-neon' } })
+  assert.match(anyrouter, /anyrouter/)
+  assert.match(anyrouter, /\$7\.49/)
+  assert.match(anyrouter, /Unlimited/)
+  assert.match(anyrouter, /Protocol: New API \/ One API/)
+  assert.equal(anyrouter.includes('OpenCode Go'), false)
+
+  const limited = renderStatus(mounted, data, { next: { provider: 'magpie', model: 'limited-relay/gpt-5' } })
+  assert.match(limited, /\$44\.13/)
+  assert.match(limited, /11\.7%/)
+  assert.match(limited, /Used \$5\.87 of \$50\.00/)
+
+  const plain = renderStatus(mounted, data, { next: { provider: 'magpie', model: 'plain-relay/model' } })
+  assert.match(plain, /Plain Relay/)
+  assert.match(plain, /No balance API/)
+  assert.equal(plain.includes('OpenCode Go'), false)
   mounted.dispose()
 })
 

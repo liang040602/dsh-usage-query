@@ -378,7 +378,9 @@ test('Magpie routes auto-detect, follow the DSH gateway endpoint, and work local
       'magpie-anthropic': { baseURL: 'http://127.0.0.1:3425' },
     },
     credentials: {},
-    fetchImpl: async () => jsonResponse(magpieQuotasPayload()),
+    fetchImpl: async url => String(url).endsWith('/v1/magpie/accounts')
+      ? jsonResponse({ object: 'list', data: [] })
+      : jsonResponse(magpieQuotasPayload()),
   })
   const state = await harness.service.buildState()
   assert.deepEqual(state.providers.map(provider => provider.status), ['ready', 'ready', 'ready'])
@@ -393,10 +395,75 @@ test('Magpie routes auto-detect, follow the DSH gateway endpoint, and work local
     assert.deepEqual(provider.reading.magpieAccounts[1].balance, { amount: 12.54, currency: 'CNY' })
     assert.equal(provider.reading.magpieAccounts[1].provider, 'stepfun-cn')
   }
-  assert.equal(harness.calls.length, 1, 'the three routes share one gateway quota snapshot')
+  assert.equal(harness.calls.length, 2, 'the three routes share one gateway quota + accounts snapshot')
   assert.equal(harness.calls[0].url, 'http://127.0.0.1:3425/v1/magpie/quotas')
+  assert.equal(harness.calls[1].url, 'http://127.0.0.1:3425/v1/magpie/accounts')
   assert.equal(harness.calls[0].init.headers.authorization, undefined)
   assert.equal(harness.calls[0].init.method, 'GET')
+})
+
+test('Magpie service discovers custom upstream relays like anyrouter and probes their billing API', async () => {
+  const harness = createHarness({
+    providers: [{ id: 'magpie-responses', name: 'Magpie · Responses' }],
+    endpointProviders: { 'magpie-responses': { baseURL: 'http://127.0.0.1:3425/v1', apiKeyEnv: 'MAGPIE_GATEWAY_KEY' } },
+    credentials: {},
+    fetchImpl: async url => {
+      const path = new URL(url).pathname
+      if (path === '/v1/magpie/quotas') return jsonResponse(magpieQuotasPayload())
+      if (path === '/v1/magpie/accounts') {
+        return jsonResponse({
+          object: 'list',
+          data: [
+            { provider: 'opencode-go', providerName: 'OpenCode Go', on: true },
+            { provider: 'stepfun-cn', providerName: 'StepFun (China)', on: true },
+            { provider: 'anyrouter', providerName: 'anyrouter', on: true },
+          ],
+        })
+      }
+      if (path === '/v1/magpie/native/anyrouter/v1/dashboard/billing/subscription') {
+        return jsonResponse({ object: 'billing_subscription', hard_limit_usd: 100000000, access_until: 0 })
+      }
+      if (path === '/v1/magpie/native/anyrouter/v1/dashboard/billing/usage') {
+        return jsonResponse({ object: 'list', total_usage: 748.58 })
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+  const state = await harness.service.buildState()
+  const accounts = state.providers[0].reading.magpieAccounts
+  assert.equal(accounts.length, 3)
+  const anyrouter = accounts.find(account => account.provider === 'anyrouter')
+  assert.equal(anyrouter.protocol, 'new-api')
+  assert.equal(anyrouter.kind, 'billing')
+  assert.ok(Math.abs(anyrouter.keySpend.amount - 7.4858) < 1e-6)
+  assert.equal(anyrouter.keySpend.unlimited, true)
+})
+
+test('direct DSH custom relay auto-detects from llm-pi-ai baseURL and apiKeyEnv without leaking secrets', async () => {
+  const harness = createHarness({
+    providers: [{ id: 'my-relay', name: 'AnyRouter Direct' }],
+    endpointProviders: { 'my-relay': { baseURL: 'https://anyrouter.top/v1', apiKeyEnv: 'ANYROUTER_KEY' } },
+    credentials: { ANYROUTER_KEY: 'sk-anyrouter-secret' },
+    fetchImpl: async url => {
+      const path = new URL(url).pathname
+      if (path === '/v1/dashboard/billing/subscription') return jsonResponse({ hard_limit_usd: 50, access_until: 0 })
+      if (path === '/v1/dashboard/billing/usage') return jsonResponse({ total_usage: 500 })
+      return new Response('{}', { status: 404 })
+    },
+  })
+  const state = await harness.service.buildState()
+  const provider = state.providers[0]
+  assert.equal(provider.status, 'ready')
+  assert.equal(provider.sourceId, 'relay')
+  assert.equal(provider.mode, 'auto')
+  assert.equal(provider.reading.protocol, 'new-api')
+  assert.equal(provider.reading.balance.amount, 45)
+  assert.equal(provider.reading.balance.limit, 50)
+  assert.equal(provider.reading.balance.used, 5)
+  assert.equal(provider.credential.ref, 'ANYROUTER_KEY')
+  assert.equal(harness.calls[0].url, 'https://anyrouter.top/v1/dashboard/billing/subscription')
+  assert.equal(harness.calls[0].init.headers.authorization, 'Bearer sk-anyrouter-secret')
+  assert.equal(JSON.stringify(state).includes('sk-anyrouter-secret'), false)
 })
 
 test('Magpie forwards the configured gateway key without exposing it and keeps the previous snapshot on failure', async () => {

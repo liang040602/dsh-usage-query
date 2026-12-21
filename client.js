@@ -31,6 +31,7 @@ window.__ModuleLoader__.load({
       stateGatewayUnsupported: 'Gateway usage is not supported',
       stateCapabilityUnavailable: 'No balance API for this provider',
       stateUnconfigured: 'Choose a usage source in settings',
+      stateNeedsEndpoint: 'Enter API base URL in settings',
       stateUnsupportedReason: 'Open Settings → Usage Query to map this provider to a supported source.',
       staleShort: 'stale',
       staleTooltip: 'Showing the last successful reading. Latest refresh failed: {message}',
@@ -42,6 +43,7 @@ window.__ModuleLoader__.load({
       errorCredentialMissingShort: 'Credential not configured',
       errorCredentialRequiredShort: 'Credential mapping needed',
       errorAccountSignInShort: 'DeepSeek account not signed in',
+      errorUnsupportedShort: 'No balance API',
       errorGenericShort: 'Reading unavailable',
       resettingSoon: 'resetting soon',
       durationSeconds: '{seconds}s',
@@ -61,6 +63,10 @@ window.__ModuleLoader__.load({
       tooltipUsed: '{label}: {percent}% used',
       tooltipResets: 'resets {time}',
       tooltipBalanceComposition: 'Topped up {toppedUp} · Granted {granted}',
+      tooltipBalanceQuota: 'Used {used} of {limit}',
+      tooltipUnlimitedKey: 'Key quota: unlimited (the relay does not expose total wallet balance to unlimited keys; set a quota limit on the key in your relay dashboard to see remaining balance)',
+      tooltipExpires: 'Expires: {time}',
+      tooltipProtocol: 'Protocol: {protocol}',
       tooltipOrgSpend: 'Whole-organization reported spend for {month} (UTC). This is not a balance or budget.',
       tooltipFetched: 'Updated {age}',
       tooltipCredential: 'Credential name: {ref}',
@@ -70,12 +76,15 @@ window.__ModuleLoader__.load({
       modeAccount: 'DSH account balance',
       modeCodingPlan: 'Coding plan',
       modeQuotas: 'Gateway quotas',
+      modeRelayAuto: 'Relay auto-probe',
       modeAdmin: 'Organization monthly spend',
       window5h: '5h',
+      window1d: '1d',
       window7d: '7d',
       window30d: '30d',
       windowMonth: 'Month',
       windowMonthCode: 'Coding month',
+      windowQuota: 'Quota',
       refreshNow: 'Refresh now',
       refreshing: 'Refreshing…',
       providerCardTitle: 'Provider readings',
@@ -138,14 +147,24 @@ window.__ModuleLoader__.load({
       optionKimiCoding: 'Kimi Code · coding plan',
       optionOpenCode: 'OpenCode Zen Go · coding plan',
       optionMagpie: 'Magpie · upstream quotas & balances',
+      optionRelayAuto: 'Relay / compatible API · auto-probe',
       optionOpenAIAdmin: 'OpenAI · organization monthly spend (Admin key)',
       magpieUpstream: 'Magpie upstream account: {name}',
+      magpieUpstreamUnmatched: 'No quota for {name}',
       noQuotaData: "Magpie hasn't reported any quota or balance data yet.",
-      magpieGatewayHint: 'Reads quotas directly from the Magpie gateway that DSH already uses. A local Magpie needs no API key; a remote gateway needs its own credential name.',
+      magpieGatewayHint: 'Reads quotas from Magpie and automatically probes custom upstream relays (such as New API / One API / Sub2API) through Magpie. A local Magpie needs no API key; a remote gateway needs its own credential name.',
       magpieGatewayLocal: 'Local gateway — key optional',
+      relayHint: "Automatically probes New API / One API billing, Sub2API, OpenRouter, DeepSeek and Moonshot balance endpoints using this provider's base URL and credential.",
       usageBalance: 'Balance',
+      usageKeyUsed: 'Used',
+      unlimitedQuota: 'Unlimited',
       usageWindows: 'Quota windows',
       usageSpend: 'Month-to-date spend',
+      protocolNewApi: 'New API / One API',
+      protocolSub2Api: 'Sub2API',
+      protocolOpenRouter: 'OpenRouter',
+      protocolDeepSeek: 'DeepSeek',
+      protocolMoonshot: 'Moonshot',
       thresholdsTooltip: 'Color thresholds: {warn}% / {critical}% used',
     }
 
@@ -162,6 +181,7 @@ window.__ModuleLoader__.load({
       stateGatewayUnsupported: '暂不支持查询网关用量',
       stateCapabilityUnavailable: '该供应商没有可查询的余额接口',
       stateUnconfigured: '请在设置中选择用量来源',
+      stateNeedsEndpoint: '请在设置中填写 API 地址',
       stateUnsupportedReason: '打开「设置 → 用量查询」，可将此供应商映射到受支持的来源。',
       staleShort: '数据已过期',
       staleTooltip: '正在显示上次成功读数。最近一次刷新失败：{message}',
@@ -173,6 +193,7 @@ window.__ModuleLoader__.load({
       errorCredentialMissingShort: '未配置凭据',
       errorCredentialRequiredShort: '需要指定凭据',
       errorAccountSignInShort: 'DeepSeek 账号未登录',
+      errorUnsupportedShort: '未提供额度接口',
       errorGenericShort: '暂时无法获取读数',
       resettingSoon: '即将重置',
       durationSeconds: '{seconds} 秒',
@@ -192,6 +213,10 @@ window.__ModuleLoader__.load({
       tooltipUsed: '{label}：已用 {percent}%',
       tooltipResets: '{time}重置',
       tooltipBalanceComposition: '充值 {toppedUp} · 赠送 {granted}',
+      tooltipBalanceQuota: '已用 {used} / 总额 {limit}',
+      tooltipUnlimitedKey: '密钥额度：无限额度（中转站对无限额度密钥不返回账户总余额；如需显示剩余余额，可在中转站后台为该密钥设置额度上限）',
+      tooltipExpires: '过期时间：{time}',
+      tooltipProtocol: '识别协议：{protocol}',
       tooltipOrgSpend: '整个组织在 {month}（UTC）已报告的消费，不是余额或预算。',
       tooltipFetched: '更新于 {age}',
       tooltipCredential: '凭据名称：{ref}',
@@ -201,12 +226,15 @@ window.__ModuleLoader__.load({
       modeAccount: 'DSH 账号余额',
       modeCodingPlan: '编程套餐',
       modeQuotas: '网关配额',
+      modeRelayAuto: '中转站自动探测',
       modeAdmin: '组织月消费',
       window5h: '5 小时',
+      window1d: '1 天',
       window7d: '7 天',
       window30d: '30 天',
       windowMonth: '月总额度',
       windowMonthCode: '编程月',
+      windowQuota: '额度',
       refreshNow: '立即刷新',
       refreshing: '刷新中…',
       providerCardTitle: '供应商用量',
@@ -237,7 +265,7 @@ window.__ModuleLoader__.load({
       autoCredentialHint: '留空会按顺序尝试该供应商的默认凭据名称。',
       noCredentialMapping: '请先为此供应商保存一个专用的凭据名称，再添加密钥。',
       prefsTitle: '显示与刷新',
-      prefsDesc: '调整用量查询查询账户的频率，以及进度环变色所使用的已用比例阈值。',
+      prefsDesc: '调整用量查询检查账户的频率，以及进度环变色所使用的已用比例阈值。',
       refreshEvery: '自动刷新',
       secondsShort: '{value} 秒',
       warnAt: '预警阈值',
@@ -269,14 +297,24 @@ window.__ModuleLoader__.load({
       optionKimiCoding: 'Kimi Code · 编程套餐',
       optionOpenCode: 'OpenCode Zen Go · 编程套餐',
       optionMagpie: 'Magpie · 上游套餐与余额',
+      optionRelayAuto: '中转站 / 兼容接口 · 自动探测',
       optionOpenAIAdmin: 'OpenAI · 组织月消费（Admin Key）',
       magpieUpstream: 'Magpie 上游账号：{name}',
+      magpieUpstreamUnmatched: '未找到 {name} 的额度',
       noQuotaData: 'Magpie 尚未报告任何配额或余额数据。',
-      magpieGatewayHint: '直接读取 DSH 所用 Magpie 网关的配额。本机 Magpie 无需 API Key；远程网关需要专用的凭据名称。',
+      magpieGatewayHint: '直接读取 Magpie 网关配额，并通过 Magpie 自动探测自定义上游中转站（如 New API / One API / Sub2API）。本机 Magpie 无需 API Key；远程网关需要专用的凭据名称。',
       magpieGatewayLocal: '本机网关——密钥可选',
+      relayHint: '使用该供应商的 API 地址与凭据，自动探测 New API / One API 账单、Sub2API、OpenRouter、DeepSeek 与 Moonshot 额度接口。',
       usageBalance: '余额',
+      usageKeyUsed: '已用',
+      unlimitedQuota: '无限额度',
       usageWindows: '套餐窗口',
       usageSpend: '本月消费',
+      protocolNewApi: 'New API / One API',
+      protocolSub2Api: 'Sub2API',
+      protocolOpenRouter: 'OpenRouter',
+      protocolDeepSeek: 'DeepSeek',
+      protocolMoonshot: 'Moonshot',
       thresholdsTooltip: '变色阈值：已用 {warn}% / {critical}%',
     }
 
@@ -486,10 +524,12 @@ window.__ModuleLoader__.load({
       if (typeof label === 'string' && label !== '') return label
       switch (id) {
         case '5h': return t('window5h')
+        case '1d': return t('window1d')
         case '7d': return t('window7d')
         case '30d': return t('window30d')
         case 'month': return t('windowMonth')
         case 'month-code': return t('windowMonthCode')
+        case 'quota': return t('windowQuota')
         default: return String(id)
       }
     }
@@ -498,8 +538,20 @@ window.__ModuleLoader__.load({
       if (mode === 'account') return t('modeAccount')
       if (mode === 'coding-plan') return t('modeCodingPlan')
       if (mode === 'quotas') return t('modeQuotas')
+      if (mode === 'auto') return t('modeRelayAuto')
       if (mode === 'admin') return t('modeAdmin')
       return t('modeApi')
+    }
+
+    function protocolLabel(protocol, t) {
+      switch (protocol) {
+        case 'new-api': return t('protocolNewApi')
+        case 'sub2api': return t('protocolSub2Api')
+        case 'openrouter': return t('protocolOpenRouter')
+        case 'deepseek': return t('protocolDeepSeek')
+        case 'moonshot': return t('protocolMoonshot')
+        default: return typeof protocol === 'string' ? protocol : ''
+      }
     }
 
     function sourceName(data, sourceId) {
@@ -526,6 +578,7 @@ window.__ModuleLoader__.load({
       if (code === 'account_sign_in') return t('errorAccountSignInShort')
       switch (error?.kind) {
         case 'empty': return t('noQuotaData')
+        case 'unsupported': return t('errorUnsupportedShort')
         case 'auth': return t('errorAuth')
         case 'http': return t('errorHttp')
         case 'parse': return t('errorParse')
@@ -537,7 +590,9 @@ window.__ModuleLoader__.load({
 
     function providerProblem(provider, t) {
       if (provider.status === 'hidden') return t('hiddenStatus')
-      if (provider.status === 'unconfigured') return t('stateUnconfigured')
+      if (provider.status === 'unconfigured') {
+        return provider.reason === 'needs-endpoint' ? t('stateNeedsEndpoint') : t('stateUnconfigured')
+      }
       if (provider.status === 'unsupported') {
         return provider.reason === 'gateway-unsupported' ? t('stateGatewayUnsupported') : t('stateCapabilityUnavailable')
       }
@@ -609,18 +664,35 @@ window.__ModuleLoader__.load({
       return typeof reading.balanceText === 'string' ? reading.balanceText : ''
     }
 
+    function modelProviderPrefix(model) {
+      if (typeof model !== 'string') return ''
+      const trimmed = model.trim()
+      const slash = trimmed.indexOf('/')
+      return slash > 0 ? trimmed.slice(0, slash) : ''
+    }
+
     /**
      * A Magpie route carries a model id such as `opencode-go/deepseek-v4.1-flash`;
-     * the prefix names the upstream account that owns the quota. Prefer an exact
-     * provider-prefix match, then Magpie's last-served account, then the first.
+     * the prefix names the upstream account that owns the quota. Never fall back
+     * to a different upstream account when the active model explicitly names
+     * another provider.
      */
     function pickMagpieAccount(reading, model) {
       const accounts = Array.isArray(reading?.magpieAccounts) ? reading.magpieAccounts : []
       if (accounts.length === 0) return undefined
+      const prefix = modelProviderPrefix(model)
+      if (prefix !== '') {
+        const exact = accounts.filter(account => typeof account.provider === 'string' && account.provider === prefix)
+        if (exact.length > 0) return exact.find(account => account.last === true) ?? exact[0]
+        const folded = prefix.toLowerCase()
+        const ci = accounts.filter(account => typeof account.provider === 'string' && account.provider.toLowerCase() === folded)
+        if (ci.length > 0) return ci.find(account => account.last === true) ?? ci[0]
+        return { provider: prefix, name: prefix, kind: 'unmatched', windows: [] }
+      }
       if (typeof model === 'string' && model.trim() !== '') {
         const id = model.trim()
-        const matches = accounts.filter(account => typeof account.provider === 'string' && (id === account.provider || id.startsWith(`${account.provider}/`)))
-        if (matches.length > 0) return matches.find(account => account.last === true) ?? matches[0]
+        const exact = accounts.filter(account => account.provider === id)
+        if (exact.length > 0) return exact.find(account => account.last === true) ?? exact[0]
       }
       return accounts.find(account => account.last === true) ?? accounts[0]
     }
@@ -635,10 +707,22 @@ window.__ModuleLoader__.load({
     function ReadingSummary(props) {
       const { reading, config, t, now, ringSize = 14 } = props
       if (!reading) return null
+      if (reading.kind === 'unsupported') {
+        return h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, t('errorUnsupportedShort'))
+      }
+      if (reading.kind === 'error') {
+        return h('span', { className: 'qp-reading-err' }, describeProblem(reading.error, t))
+      }
       const nodes = []
       const balance = balanceText(reading)
       if (balance !== '') {
         nodes.push(h('strong', { key: 'balance' }, balance))
+      }
+      if (reading.keySpend && typeof reading.keySpend.amount === 'number') {
+        nodes.push(h('span', { key: 'key-spend', style: { display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap' } },
+          h('span', null, t('usageKeyUsed')),
+          h('strong', null, formatMoney(reading.keySpend.amount, reading.keySpend.currency)),
+          reading.keySpend.unlimited ? h(Tag, { tone: 'neutral' }, t('unlimitedQuota')) : null))
       }
       if (Array.isArray(reading.windows)) {
         for (const window of reading.windows) {
@@ -701,10 +785,23 @@ window.__ModuleLoader__.load({
       const label = sourceName(data, provider.sourceId)
       lines.push(t('tooltipSource', { source: label }))
       if (isMagpie) lines.push(t('magpieUpstream', { name: selected?.name ?? '—' }))
+      if (reading.protocol) {
+        const proto = protocolLabel(reading.protocol, t)
+        if (proto !== '') lines.push(t('tooltipProtocol', { protocol: proto }))
+      }
       if (provider.reason === 'auto') {
         lines.push(t('tooltipAuto'))
       } else {
         lines.push(t('tooltipMode', { mode: modeLabel(provider.mode, t) }))
+      }
+      if (isMagpie && selected?.kind === 'unmatched') {
+        lines.push(t('magpieUpstreamUnmatched', { name: selected.name }))
+        return lines.join('\n')
+      }
+      if (isMagpie && (selected?.kind === 'unsupported' || selected?.kind === 'error')) {
+        lines.push(selected.kind === 'unsupported' ? t('errorUnsupportedShort') : describeProblem(selected.error, t))
+        if (selected.error?.detail) lines.push(selected.error.detail)
+        return lines.join('\n')
       }
       if (provider.mode === 'admin') {
         lines.push(t('tooltipOrgSpend', { month: formatMonth(reading.spend?.monthStart ?? data.generatedAt, t) }))
@@ -717,8 +814,24 @@ window.__ModuleLoader__.load({
             granted: formatMoney(reading.balance.granted, reading.balance.currency),
           }))
         }
+        if (typeof reading.balance.limit === 'number' && typeof reading.balance.used === 'number') {
+          lines.push(t('tooltipBalanceQuota', {
+            used: formatMoney(reading.balance.used, reading.balance.currency),
+            limit: formatMoney(reading.balance.limit, reading.balance.currency),
+          }))
+        }
+        if (typeof reading.balance.expiresAt === 'number' && Number.isFinite(reading.balance.expiresAt)) {
+          lines.push(t('tooltipExpires', { time: formatResetTime(reading.balance.expiresAt, t) }))
+        }
       } else if (typeof reading.balanceText === 'string' && reading.balanceText !== '') {
         lines.push(`${t('usageBalance')}: ${reading.balanceText}`)
+      }
+      if (reading.keySpend && typeof reading.keySpend.amount === 'number') {
+        lines.push(`${t('usageKeyUsed')}: ${formatMoney(reading.keySpend.amount, reading.keySpend.currency)}`)
+        if (reading.keySpend.unlimited) lines.push(t('tooltipUnlimitedKey'))
+        if (typeof reading.keySpend.expiresAt === 'number' && Number.isFinite(reading.keySpend.expiresAt)) {
+          lines.push(t('tooltipExpires', { time: formatResetTime(reading.keySpend.expiresAt, t) }))
+        }
       }
       if (Array.isArray(reading.windows)) {
         for (const window of reading.windows) {
@@ -803,12 +916,16 @@ window.__ModuleLoader__.load({
       const config = data.config
       const rawReading = provider.reading
       const magpieAccount = Array.isArray(rawReading?.magpieAccounts) ? pickMagpieAccount(rawReading, current.model) : undefined
+      const magpieUnavailable = magpieAccount !== undefined
+        && (magpieAccount.kind === 'unmatched' || magpieAccount.kind === 'unsupported' || magpieAccount.kind === 'error')
       const title = buildTooltip(provider, data, t, now, current.model)
       const nodes = []
       nodes.push(h(Dot, {
         key: 'dot',
         color: provider.status === 'ready'
-          ? (provider.reading?.stale ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-brand-primary)')
+          ? (magpieUnavailable
+            ? (magpieAccount.kind === 'error' ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-idle-primary)')
+            : (provider.reading?.stale ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-brand-primary)'))
           : (provider.status === 'error' ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-idle-primary)'),
       }))
       if (config.showProviderLabel) {
@@ -823,13 +940,32 @@ window.__ModuleLoader__.load({
       if (provider.status === 'ready' && rawReading) {
         const reading = readingForModel(rawReading, current.model)
         const groups = []
-        const balance = balanceText(reading)
-        if (balance !== '') {
-          groups.push(h('span', { key: 'balance', style: { display: 'inline-flex', alignItems: 'baseline', gap: '5px' } },
-            h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, `${t('usageBalance')} `),
-            h('strong', { style: { color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } }, balance)))
-        }
-        if (Array.isArray(reading.windows) && reading.windows.length > 0) {
+        if (magpieUnavailable) {
+          const message = magpieAccount.kind === 'unmatched'
+            ? t('magpieUpstreamUnmatched', { name: magpieAccount.name })
+            : magpieAccount.kind === 'unsupported'
+              ? t('errorUnsupportedShort')
+              : describeProblem(magpieAccount.error, t)
+          groups.push(h('span', {
+            key: 'magpie-unavailable',
+            style: { color: magpieAccount.kind === 'error' ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap' },
+          }, message))
+        } else {
+          const balance = balanceText(reading)
+          if (balance !== '') {
+            groups.push(h('span', { key: 'balance', style: { display: 'inline-flex', alignItems: 'baseline', gap: '5px' } },
+              h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, `${t('usageBalance')} `),
+              h('strong', { style: { color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } }, balance)))
+          }
+          if (reading.keySpend && typeof reading.keySpend.amount === 'number') {
+            groups.push(h('span', { key: 'key-spend', style: { display: 'inline-flex', alignItems: 'baseline', gap: '5px', whiteSpace: 'nowrap' } },
+              h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, `${t('usageKeyUsed')} `),
+              h('strong', { style: { color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } }, formatMoney(reading.keySpend.amount, reading.keySpend.currency))))
+            if (reading.keySpend.unlimited) {
+              groups.push(h('span', { key: 'unlimited', style: { color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap' } }, t('unlimitedQuota')))
+            }
+          }
+          if (Array.isArray(reading.windows) && reading.windows.length > 0) {
           groups.push(h('span', { key: 'windows', style: { display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', rowGap: '2px' } },
             ...reading.windows.map(window => {
               const severity = thresholdSeverity(window.usedPercent, config)
@@ -842,13 +978,14 @@ window.__ModuleLoader__.load({
               h('span', { style: { color: 'inherit', fontWeight: 600 } }, `${formatPercent(window.usedPercent)}%`),
               countdown ? h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontWeight: 400 } }, countdown) : null)
             })))
-        }
-        if (reading.spend) {
-          groups.push(h('span', { key: 'spend', style: { display: 'inline-flex', alignItems: 'baseline', gap: '5px' } },
-            h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, `${t('usageSpend')} `),
-            reading.spend.amount === null || reading.spend.amount === undefined
-              ? h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, t('noReportedSpend'))
-              : h('strong', { style: { color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } }, formatMoney(reading.spend.amount, reading.spend.currency))))
+          }
+          if (reading.spend) {
+            groups.push(h('span', { key: 'spend', style: { display: 'inline-flex', alignItems: 'baseline', gap: '5px' } },
+              h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, `${t('usageSpend')} `),
+              reading.spend.amount === null || reading.spend.amount === undefined
+                ? h('span', { style: { color: 'var(--dsw-alias-label-secondary)' } }, t('noReportedSpend'))
+                : h('strong', { style: { color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } }, formatMoney(reading.spend.amount, reading.spend.currency))))
+          }
         }
         groups.forEach((group, index) => {
           if (index > 0) nodes.push(separator(`sep-${index}`))
@@ -885,6 +1022,7 @@ window.__ModuleLoader__.load({
       ['kimi:api', 'optionKimiApi'],
       ['opencode:coding-plan', 'optionOpenCode'],
       ['magpie:quotas', 'optionMagpie'],
+      ['relay:auto', 'optionRelayAuto'],
       ['openai:admin', 'optionOpenAIAdmin'],
       ['hidden', 'modeHiddenOption'],
     ]
@@ -1065,10 +1203,12 @@ window.__ModuleLoader__.load({
       }
       const adminOnly = target === 'openai:admin'
       const magpieTarget = target === 'magpie:quotas' || (target === 'auto' && provider.sourceId === 'magpie')
+      const relayTarget = target === 'relay:auto' || (target === 'auto' && provider.sourceId === 'relay')
       const effective = provider.target === target && same(data.config, props.savedConfig)
       void effective
       return h('div', { className: 'qp-details-body' },
         adminOnly ? h('p', { className: 'qp-hint' }, t('openaiAdminHint')) : null,
+        relayTarget ? h('p', { className: 'qp-hint' }, t('relayHint')) : null,
         h('div', { className: 'qp-details-grid' },
           h('label', { className: 'qp-field' },
             h('span', null, t('credentialName')),

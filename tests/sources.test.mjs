@@ -5,12 +5,17 @@ import {
   SourceError,
   createJsonFetcher,
   parseMagpieQuotas,
+  parseMagpieAccountsList,
+  parseOpenAIBilling,
+  parseOpenRouterCredits,
+  parseSub2ApiUsage,
   parseDeepSeekAccountBalance,
   parseDeepSeekBalance,
   parseKimiUsage,
   parseMoonshotBalance,
   parseOpenCodeUsage,
   parseZaiUsage,
+  probeRelayUsage,
   readMagpieQuotas,
   readHttpTarget,
   readOpenAIOrganizationSpend,
@@ -424,4 +429,154 @@ test('Magpie adapter reads the gateway quota path with optional bearer and refus
     () => readMagpieQuotas({ baseUrl: 'http://127.0.0.1:3425', apiKey: 'bad', fetchImpl: denied.fetch, timeoutMs: 1000 }),
     error => error.kind === 'auth',
   )
+})
+
+test('One API / New API billing parser distinguishes unlimited keys from finite quota keys', () => {
+  const unlimited = parseOpenAIBilling(
+    { object: 'billing_subscription', hard_limit_usd: 100000000, soft_limit_usd: 100000000, access_until: 0 },
+    { object: 'list', total_usage: 748.5816 },
+  )
+  assert.equal(unlimited.protocol, 'new-api')
+  assert.equal(unlimited.kind, 'billing')
+  assert.equal(unlimited.balance, undefined, 'unlimited sentinel must never appear as a $100M balance')
+  assert.equal(unlimited.keySpend.unlimited, true)
+  assert.equal(unlimited.keySpend.currency, 'USD')
+  assert.ok(Math.abs(unlimited.keySpend.amount - 7.485816) < 1e-6)
+
+  const finite = parseOpenAIBilling(
+    { object: 'billing_subscription', hard_limit_usd: 50, access_until: 1799147095 },
+    { object: 'list', total_usage: 586.61 },
+  )
+  assert.equal(finite.kind, 'balance')
+  assert.equal(finite.balance.currency, 'USD')
+  assert.equal(finite.balance.limit, 50)
+  assert.ok(Math.abs(finite.balance.used - 5.8661) < 1e-6)
+  assert.ok(Math.abs(finite.balance.amount - 44.1339) < 1e-6)
+  assert.equal(finite.balance.expiresAt, 1799147095000)
+  assert.deepEqual(finite.windows, [{ id: 'quota', usedPercent: 11.7 }])
+})
+
+test('Sub2API and OpenRouter parsers extract balances, windows, and unlimited usage', () => {
+  const sub = parseSub2ApiUsage({
+    remaining: 18.5,
+    total: 50,
+    used: 31.5,
+    currency: 'USD',
+    subscription: {
+      daily_usage_usd: 4, daily_limit_usd: 10,
+      weekly_usage_usd: 20, weekly_limit_usd: 50,
+    },
+  })
+  assert.equal(sub.protocol, 'sub2api')
+  assert.equal(sub.balance.amount, 18.5)
+  assert.deepEqual(sub.windows.map(w => [w.id, w.usedPercent]), [['1d', 40], ['7d', 40]])
+
+  const credits = parseOpenRouterCredits({ data: { total_credits: 25, total_usage: 5 } })
+  assert.equal(credits.protocol, 'openrouter')
+  assert.equal(credits.balance.amount, 20)
+  assert.deepEqual(credits.windows, [{ id: 'quota', usedPercent: 20 }])
+
+  const unlimitedOr = parseOpenRouterCredits({ data: { limit: null, usage: 3.25 } })
+  assert.equal(unlimitedOr.keySpend.amount, 3.25)
+  assert.equal(unlimitedOr.keySpend.unlimited, true)
+})
+
+test('probeRelayUsage auto-detects relay protocol, skips HTML/404, and honors preferredProtocol', async () => {
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), init })
+    const path = new URL(url).pathname
+    if (path === '/v1/dashboard/billing/subscription') return response({ hard_limit_usd: 100000000, access_until: 0 })
+    if (path === '/v1/dashboard/billing/usage') return response({ total_usage: 586.61 })
+    return response({ error: { message: 'not found' } }, 404)
+  }
+  const reading = await probeRelayUsage({
+    baseUrl: 'https://anyrouter.top/v1', apiKey: 'sk-test', now: Date.UTC(2026, 11, 22), fetchImpl, timeoutMs: 1000,
+  })
+  assert.equal(reading.protocol, 'new-api')
+  assert.ok(Math.abs(reading.keySpend.amount - 5.8661) < 1e-6)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].init.redirect, 'error')
+  assert.equal(calls[0].init.headers.authorization, 'Bearer sk-test')
+
+  const subCalls = []
+  const subFetch = async url => {
+    subCalls.push(new URL(url).pathname)
+    if (new URL(url).pathname === '/v1/usage') return response({ remaining: 12.5, currency: 'USD' })
+    return response('<html>challenge</html>', 200)
+  }
+  const subReading = await probeRelayUsage({ baseUrl: 'https://sub.example/v1', apiKey: 'sk-sub', fetchImpl: subFetch, timeoutMs: 1000 })
+  assert.equal(subReading.protocol, 'sub2api')
+  assert.equal(subReading.balance.amount, 12.5)
+  assert.deepEqual(subCalls, ['/v1/dashboard/billing/subscription', '/v1/usage'])
+
+  subCalls.length = 0
+  await probeRelayUsage({ baseUrl: 'https://sub.example/v1', apiKey: 'sk-sub', preferredProtocol: 'sub2api', fetchImpl: subFetch, timeoutMs: 1000 })
+  assert.deepEqual(subCalls, ['/v1/usage'])
+
+  await assert.rejects(
+    () => probeRelayUsage({ baseUrl: 'https://none.example/v1', apiKey: 'sk-x', fetchImpl: async () => response({}, 404), timeoutMs: 1000 }),
+    error => error.kind === 'unsupported',
+  )
+})
+
+test('readMagpieQuotas discovers custom upstream accounts and probes them through Magpie native passthrough', async () => {
+  assert.deepEqual(
+    parseMagpieAccountsList({
+      data: [
+        { provider: 'opencode-go', providerName: 'OpenCode Go', on: true },
+        { provider: 'anyrouter', providerName: 'anyrouter', on: true },
+        { provider: 'disabled-one', providerName: 'Disabled', on: false },
+        { provider: '../escape', providerName: 'Bad', on: true },
+      ],
+    }),
+    [
+      { provider: 'opencode-go', name: 'OpenCode Go' },
+      { provider: 'anyrouter', name: 'anyrouter' },
+    ],
+  )
+
+  const visited = []
+  const protocolCache = new Map()
+  const fetchImpl = async url => {
+    const path = new URL(url).pathname
+    visited.push(path)
+    if (path === '/v1/magpie/quotas') {
+      return response({
+        object: 'list',
+        data: [{ provider: 'opencode-go', name: 'OpenCode Go', kind: 'plan', last: true, windows: [{ name: '5 hours', used: 0 }] }],
+      })
+    }
+    if (path === '/v1/magpie/accounts') {
+      return response({
+        object: 'list',
+        data: [
+          { provider: 'opencode-go', providerName: 'OpenCode Go', on: true },
+          { provider: 'anyrouter', providerName: 'anyrouter', on: true },
+          { provider: 'silent-relay', providerName: 'Silent Relay', on: true },
+        ],
+      })
+    }
+    if (path === '/v1/magpie/native/anyrouter/v1/dashboard/billing/subscription') {
+      return response({ hard_limit_usd: 100000000, access_until: 0 })
+    }
+    if (path === '/v1/magpie/native/anyrouter/v1/dashboard/billing/usage') {
+      return response({ total_usage: 748.58 })
+    }
+    return response({}, 404)
+  }
+  const reading = await readMagpieQuotas({
+    baseUrl: 'http://127.0.0.1:3425', fetchImpl, timeoutMs: 1000, protocolCache,
+  })
+  assert.equal(reading.magpieAccounts.length, 3)
+  const anyrouter = reading.magpieAccounts.find(account => account.provider === 'anyrouter')
+  assert.equal(anyrouter.protocol, 'new-api')
+  assert.equal(anyrouter.kind, 'billing')
+  assert.ok(Math.abs(anyrouter.keySpend.amount - 7.4858) < 1e-6)
+  assert.equal(anyrouter.keySpend.unlimited, true)
+  assert.equal(protocolCache.get('http://127.0.0.1:3425|anyrouter'), 'new-api')
+
+  const silent = reading.magpieAccounts.find(account => account.provider === 'silent-relay')
+  assert.equal(silent.kind, 'unsupported')
+  assert.equal(visited.some(path => path.includes('/native/opencode-go/')), false, 'already covered accounts are not re-probed')
 })
