@@ -49,7 +49,10 @@ for (const field of ['author', 'license']) assert.ok(manifest[field], `package.j
 assert.equal(manifest.license, 'MIT')
 assert.ok(Array.isArray(manifest.peerDependencies?.['@deepseek-ai/schemastery']) === false || manifest.peerDependencies?.['@deepseek-ai/schemastery'])
 assert.equal(Object.hasOwn(manifest.dependencies ?? {}, '@deepseek-ai/schemastery'), false, 'official schemastery remains a peer dependency')
-assert.ok(manifest.engines?.dsh === '^0.3.0-rc.3')
+assert.ok(
+  manifest.engines?.dsh === '^0.3.0-rc.3 || ^0.4.0-rc.1',
+  'engines.dsh must cover the supported DSH 0.3.x and 0.4.x releases',
+)
 
 console.log(`release metadata OK: ${manifest.name}@${manifest.version}`)
 console.log(`repository: ${manifest.homepage}`)

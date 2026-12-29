@@ -1,6 +1,6 @@
 {
   "name": "dsh-usage-query",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Shows the current model provider's account balance, coding-plan quota or Magpie gateway quota above the DSH composer.",
   "type": "module",
   "license": "MIT",
@@ -15,7 +15,7 @@
   },
   "engines": {
     "node": ">=20",
-    "dsh": "^0.3.0-rc.3"
+    "dsh": "^0.3.0-rc.3 || ^0.4.0-rc.1"
   },
   "scripts": {
     "test": "node tests/config.test.mjs && node tests/sources.test.mjs && node tests/service.test.mjs && node tests/client.test.mjs && node tests/ui.test.mjs",

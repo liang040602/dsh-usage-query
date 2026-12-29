@@ -524,15 +524,18 @@ test('readMagpieQuotas discovers custom upstream accounts and probes them throug
   assert.deepEqual(
     parseMagpieAccountsList({
       data: [
-        { provider: 'opencode-go', providerName: 'OpenCode Go', on: true },
-        { provider: 'anyrouter', providerName: 'anyrouter', on: true },
-        { provider: 'disabled-one', providerName: 'Disabled', on: false },
+        { provider: 'opencode-go', providerName: 'OpenCode Go', kind: 'key', on: true },
+        { provider: 'qoder', providerName: 'Qoder', kind: 'account', on: true },
+        { provider: 'anyrouter', providerName: 'anyrouter', kind: 'key', on: true },
+        { provider: 'legacy-relay', providerName: 'Legacy Relay', on: true },
+        { provider: 'disabled-one', providerName: 'Disabled', kind: 'key', on: false },
         { provider: '../escape', providerName: 'Bad', on: true },
       ],
     }),
     [
       { provider: 'opencode-go', name: 'OpenCode Go' },
       { provider: 'anyrouter', name: 'anyrouter' },
+      { provider: 'legacy-relay', name: 'Legacy Relay' },
     ],
   )
 
@@ -579,4 +582,43 @@ test('readMagpieQuotas discovers custom upstream accounts and probes them throug
   const silent = reading.magpieAccounts.find(account => account.provider === 'silent-relay')
   assert.equal(silent.kind, 'unsupported')
   assert.equal(visited.some(path => path.includes('/native/opencode-go/')), false, 'already covered accounts are not re-probed')
+})
+
+test('Magpie subscription and sign-in accounts are never probed through the API-key passthrough', async () => {
+  const visited = []
+  const fetchImpl = async url => {
+    const path = new URL(url).pathname
+    visited.push(path)
+    if (path === '/v1/magpie/quotas') {
+      return response({
+        object: 'list',
+        data: [{ provider: 'stepfun-cn', name: 'StepFun (China)', kind: 'balance', balance: '¥11.84' }],
+      })
+    }
+    if (path === '/v1/magpie/accounts') {
+      return response({
+        object: 'list',
+        data: [
+          { provider: 'qoder', providerName: 'Qoder', kind: 'account', on: true },
+          { provider: 'stepfun-cn', providerName: 'StepFun (China)', kind: 'key', on: true },
+          { provider: 'anyrouter', providerName: 'anyrouter', kind: 'key', on: true },
+        ],
+      })
+    }
+    if (path === '/v1/magpie/native/anyrouter/v1/dashboard/billing/subscription') {
+      return response({ hard_limit_usd: 100000000, access_until: 0 })
+    }
+    if (path === '/v1/magpie/native/anyrouter/v1/dashboard/billing/usage') {
+      return response({ total_usage: 250 })
+    }
+    return response({ error: { message: "Qoder isn't reached with an API key" } }, 403)
+  }
+  const reading = await readMagpieQuotas({ baseUrl: 'http://127.0.0.1:3425', fetchImpl, timeoutMs: 1000 })
+  assert.equal(visited.some(path => path.includes('/native/qoder/')), false, 'sign-in accounts are left to Magpie quotas')
+  assert.equal(visited.some(path => path.includes('/native/stepfun-cn/')), false, 'covered key accounts are not re-probed')
+  assert.equal(reading.magpieAccounts.some(account => account.provider === 'qoder'), false)
+  assert.equal(reading.magpieAccounts.some(account => account.kind === 'error'), false)
+  const anyrouter = reading.magpieAccounts.find(account => account.provider === 'anyrouter')
+  assert.equal(anyrouter.kind, 'billing')
+  assert.equal(anyrouter.keySpend.amount, 2.5)
 })

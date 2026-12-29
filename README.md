@@ -38,7 +38,7 @@ See [docs/architecture.md](docs/architecture.md) for the code map and API surfac
 
 ## Requirements
 
-- DSH `0.3.0-rc.3` (built and registered on DSH Desktop, Windows). The plugin declares `engines.dsh: "^0.3.0-rc.3"` and refuses older hosts rather than guessing.
+- DSH `0.4.0-rc.1` (built and registered on DSH Desktop, Windows); DSH `0.3.0-rc.3` and later `0.3.x` releases stay supported. The plugin declares `engines.dsh: "^0.3.0-rc.3 || ^0.4.0-rc.1"` and refuses incompatible hosts rather than guessing.
 - Node.js 20 or newer (DSH's runtime supplies it; Node 24.20 was used for local checks).
 - A DSH Web or Desktop profile. Plain CLI profiles without the Web server simply do not activate the plugin.
 
@@ -50,13 +50,13 @@ From the GitHub repository (source is already ready to run; no build step):
 dsh plugin --profile web add github:liang040602/dsh-usage-query
 ```
 
-Or install the prebuilt tarball attached to the [v0.4.0 release](https://github.com/liang040602/dsh-usage-query/releases/tag/v0.4.0):
+Or install the prebuilt tarball attached to the [v0.5.0 release](https://github.com/liang040602/dsh-usage-query/releases/tag/v0.5.0):
 
 ```sh
-dsh plugin --profile web add https://github.com/liang040602/dsh-usage-query/releases/download/v0.4.0/dsh-usage-query-0.4.0.tgz
+dsh plugin --profile web add https://github.com/liang040602/dsh-usage-query/releases/download/v0.5.0/dsh-usage-query-0.5.0.tgz
 ```
 
-For DSH Desktop, open **Plugins → Add plugin** and enter the GitHub address or the release tarball URL, then install/enable it. On this machine the plugin is already installed from its local checkout for testing. (The package name is `dsh-usage-query`; an npm publication is optional and is not required for either install route above.)
+For DSH Desktop, open **Plugins → Add plugin** and enter the GitHub address or the release tarball URL, then install/enable it. (The package name is `dsh-usage-query`; an npm publication is optional and is not required for either install route above.)
 
 **Upgrading from the earlier package name:** remove the old `dsh-quota-pulse` bundle before installing `dsh-usage-query`. Version 0.3.0 renames the bundle row to `usage-query`; port any hand-edited config overrides to the new row. Credentials stored in DSH remain available by name.
 
@@ -76,7 +76,7 @@ OpenAI's normal API keys are not used for this reading. Create an organization *
 
 ### Custom endpoints and gateways
 
-A provider can point at a custom HTTPS base URL (HTTP is allowed only on loopback). Vendor-default credential names are never sent to a custom host: you must set a dedicated **credential name** for that provider. Custom endpoint support targets a compatible provider API; a generic gateway with a different usage protocol (such as Sub2API) is not supported.
+A provider can point at a custom API base URL (HTTP is allowed only on loopback). The plugin reads the provider's DSH `baseURL` and `apiKeyEnv`, then auto-probes compatible relay APIs (One API / New API billing, Sub2API `/v1/usage`, OpenRouter credits, DeepSeek and Moonshot balance endpoints). Vendor-default credential names are never sent to a custom host: the DSH provider's `apiKeyEnv` is reused only on the same origin it already targets; otherwise set a dedicated **credential name** for that provider.
 
 ## Configuration
 
@@ -103,7 +103,7 @@ Normal use needs no manual YAML. For a reproducible profile, configure the row i
 ```
 
 - A provider entry is optional. An absent entry means `auto`.
-- `target` is one of `auto`, `hidden`, `deepseek:account`, `deepseek:api`, `zai:coding-plan`, `kimi:coding-plan`, `kimi:api`, `opencode:coding-plan`, `openai:admin`.
+- `target` is one of `auto`, `hidden`, `deepseek:account`, `deepseek:api`, `zai:coding-plan`, `kimi:coding-plan`, `kimi:api`, `opencode:coding-plan`, `magpie:quotas`, `relay:auto`, `openai:admin`.
 - `credentialRef` is a credential **name** matching `[A-Za-z_][A-Za-z0-9_]*`, never a key value.
 - `baseUrl` must be HTTPS, or HTTP on localhost. Credentials, query strings and fragments in the URL are rejected.
 - `refreshSeconds`: 15–3600 (default 60). `warnPercent`: 50–99, `criticalPercent`: 51–100 and greater than `warnPercent`.
@@ -126,14 +126,14 @@ The Settings page writes configuration through DSH's `configEditor`, so a reject
 - Automatic source detection inspects the provider's DSH `baseURL` (falling back to provider id). For One API / New API relays whose API key has unlimited quota (`hard_limit_usd = 100,000,000`), the relay does not expose the account wallet total to that key, so Usage Query displays the relay-reported key spend with an Unlimited label instead of a fabricated $100M balance. Setting a finite quota limit on the key in the relay panel enables remaining-balance and percentage display.
 - `z.ai / GLM` quota, `Kimi Code` quota and `OpenCode Zen Go` quota endpoints are provider-side usage interfaces that can change. A parse error leaves any last successful reading marked stale rather than showing invented numbers.
 - Magpie readings combine `GET /v1/magpie/quotas` with native probing of active custom accounts listed by `GET /v1/magpie/accounts`. When the active model carries an upstream prefix (such as `anyrouter/...`), the status strip strictly matches that upstream and reports "No balance API" or "No quota" if unavailable, rather than displaying another upstream's quota.
-- The settings page needs DSH Web/Desktop. This package was built and registered on DSH `0.3.0-rc.3`; it has not been verified on older or newer DSH releases.
+- The settings page needs DSH Web/Desktop. This package was built and registered on DSH `0.4.0-rc.1` (Windows); DSH `0.3.0-rc.3` compatibility is carried over unchanged. Releases outside the declared `engines.dsh` range are refused.
 - Live provider accounts were not called by the automated test suite. Fixture tests do not guarantee a particular vendor account's response shape or current pricing.
 
 ## Development
 
 ```sh
 npm install
-npm run check       # syntax checks + 72 tests
+npm run check       # syntax checks + 73 tests
 npm pack --dry-run  # inspect the published file set
 ```
 
@@ -153,6 +153,6 @@ tests/                   config, adapter, service, client tests
 
 ## Credits and license
 
-Usage Query was independently designed and implemented for DSH `0.3.0-rc.3`. It was inspired by the scope of [takboo/dsh-usage-state](https://github.com/takboo/dsh-usage-state) (MIT): showing the current provider's balance or plan quota above the composer. It is a separate project, not a fork, and is not affiliated with or endorsed by that project. Provider names and endpoints belong to their respective owners.
+Usage Query was independently designed and implemented for DSH `0.3.0-rc.3` and updated for DSH `0.4.0-rc.1`. It was inspired by the scope of [takboo/dsh-usage-state](https://github.com/takboo/dsh-usage-state) (MIT): showing the current provider's balance or plan quota above the composer. It is a separate project, not a fork, and is not affiliated with or endorsed by that project. Provider names and endpoints belong to their respective owners.
 
 [MIT](LICENSE)

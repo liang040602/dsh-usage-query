@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.5.0
+
+- Add compatibility with DSH `0.4.0-rc.1`. The plugin now declares
+  `engines.dsh: "^0.3.0-rc.3 || ^0.4.0-rc.1"`, so DSH `0.4.0-rc.1` accepts and
+  loads it while DSH `0.3.0-rc.3` and later `0.3.x` releases stay supported.
+- Audited against the installed DSH `0.4.0-rc.1` upgrade guides and runtime:
+  the `conversation.input.dock`, `settings.section` and `plugins.row.config`
+  slots, the `api-session/status` and `connection/reset` events, the
+  `modelSelection` projection, the `webServer`, `configEditor`, `credentials`
+  and `llm` host services, the DSH theme tokens and the browser module-loader
+  protocol used by the plugin are all unchanged. No source, configuration,
+  credential, API route or stored-data migration was needed.
+- Correct the README notes that still described custom relays (such as
+  Sub2API) as unsupported, and document the `magpie:quotas` and `relay:auto`
+  targets added in 0.4.0.
+- Stop probing Magpie subscription/sign-in accounts (such as Qoder) through the
+  API-key native passthrough. Magpie already polls those accounts into
+  `/v1/magpie/quotas`; probing them returned HTTP 403 and briefly showed a false
+  "Credential rejected" status until the next quota refresh. Only `kind: key`
+  accounts (and legacy entries without `kind`) are probed now, with a
+  regression test.
+- Verified locally on DSH Desktop `0.4.0-rc.1` (Windows) and by the existing
+  73 automated checks on Node 22 and Node 24.
+
 ## 0.4.0
 
 - Fix Magpie upstream selection: when the active model carries an upstream

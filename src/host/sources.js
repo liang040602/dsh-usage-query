@@ -874,6 +874,13 @@ export function parseMagpieAccountsList(payload) {
   for (const raw of root.data) {
     const item = asRecord(raw)
     if (item === undefined || item.on === false) continue
+    // Magpie's native passthrough only serves providers added with an API key.
+    // Subscription/sign-in accounts (kind "account", etc.) are polled by Magpie
+    // itself into /v1/magpie/quotas; probing them returns HTTP 403 and would
+    // briefly show a false "Credential rejected" status. Older Magpie versions
+    // and fixtures may omit `kind`, so keep probing those for compatibility.
+    const kind = typeof item.kind === 'string' ? item.kind.trim().toLowerCase() : ''
+    if (kind !== '' && kind !== 'key') continue
     const provider = typeof item.provider === 'string' ? item.provider.trim() : ''
     if (!SAFE_PROVIDER_SLUG.test(provider) || seen.has(provider)) continue
     seen.add(provider)

@@ -38,7 +38,7 @@
 
 ## 运行要求
 
-- DSH `0.3.0-rc.3`（已在 Windows 的 DSH Desktop 上构建并完成注册）。插件声明 `engines.dsh: "^0.3.0-rc.3"`，不会在旧宿主上猜测兼容性。
+- DSH `0.4.0-rc.1`（已在 Windows 的 DSH Desktop 上构建并完成注册）；同时保留对 DSH `0.3.0-rc.3` 及后续 `0.3.x` 版本的支持。插件声明 `engines.dsh: "^0.3.0-rc.3 || ^0.4.0-rc.1"`，不兼容的宿主会被拒绝，而不是猜测兼容性。
 - Node.js 20 或更高（由 DSH 运行时提供；本机检查使用 Node 24.20）。
 - DSH Web 或 Desktop 配置。没有 Web 服务的纯 CLI 配置不会启用本插件。
 
@@ -50,13 +50,13 @@
 dsh plugin --profile web add github:liang040602/dsh-usage-query
 ```
 
-也可以安装 [v0.4.0 Release](https://github.com/liang040602/dsh-usage-query/releases/tag/v0.4.0) 中附带的预构建压缩包：
+也可以安装 [v0.5.0 Release](https://github.com/liang040602/dsh-usage-query/releases/tag/v0.5.0) 中附带的预构建压缩包：
 
 ```sh
-dsh plugin --profile web add https://github.com/liang040602/dsh-usage-query/releases/download/v0.4.0/dsh-usage-query-0.4.0.tgz
+dsh plugin --profile web add https://github.com/liang040602/dsh-usage-query/releases/download/v0.5.0/dsh-usage-query-0.5.0.tgz
 ```
 
-DSH Desktop 用户在 **插件 → 添加插件** 中填写 GitHub 地址或 Release 压缩包地址，然后安装并启用。本机已从本地工作目录安装本插件用于测试。（包名是 `dsh-usage-query`；发布 npm 包是可选的，不是上述两种安装方式的必要条件。）
+DSH Desktop 用户在 **插件 → 添加插件** 中填写 GitHub 地址或 Release 压缩包地址，然后安装并启用。（包名是 `dsh-usage-query`；发布 npm 包是可选的，不是上述两种安装方式的必要条件。）
 
 **从旧包名升级：** 请先移除旧的 `dsh-quota-pulse` bundle，再安装 `dsh-usage-query`。0.3.0 将配置行 ID 改为 `usage-query`，手动编辑过的旧配置覆盖项需要迁移到新行；保存在 DSH 中的凭据仍可按名称使用。
 
@@ -76,7 +76,7 @@ DSH Desktop 用户在 **插件 → 添加插件** 中填写 GitHub 地址或 Rel
 
 ### 自定义地址与网关
 
-供应商可以指向自定义 HTTPS API 地址（仅 localhost 允许 HTTP）。**供应商默认凭据名称绝不会被发送到自定义主机**：必须为该供应商设置专用的凭据名称。自定义地址适用于协议兼容的供应商 API；协议不同的通用网关（如 Sub2API）暂不支持。
+供应商可以指向自定义 API 地址（仅 localhost 允许 HTTP）。插件会读取 DSH 供应商的 `baseURL` 和 `apiKeyEnv`，自动探测兼容的中转站接口（One API / New API 账单、Sub2API `/v1/usage`、OpenRouter credits、DeepSeek 与 Moonshot 余额）。**供应商默认凭据名称绝不会被发送到自定义主机**：仅当 DSH 供应商的 `apiKeyEnv` 指向同一来源时才复用该凭据；否则必须为该供应商设置专用的**凭据名称**。
 
 ## 配置
 
@@ -103,7 +103,7 @@ DSH Desktop 用户在 **插件 → 添加插件** 中填写 GitHub 地址或 Rel
 ```
 
 - 供应商配置项可省略；缺少时即 `auto`。
-- `target` 取值：`auto`、`hidden`、`deepseek:account`、`deepseek:api`、`zai:coding-plan`、`kimi:coding-plan`、`kimi:api`、`opencode:coding-plan`、`openai:admin`。
+- `target` 取值：`auto`、`hidden`、`deepseek:account`、`deepseek:api`、`zai:coding-plan`、`kimi:coding-plan`、`kimi:api`、`opencode:coding-plan`、`magpie:quotas`、`relay:auto`、`openai:admin`。
 - `credentialRef` 是凭据**名称**，必须匹配 `[A-Za-z_][A-Za-z0-9_]*`，不能填写密钥值。
 - `baseUrl` 仅允许 HTTPS，或 localhost 的 HTTP；带用户名密码、查询参数或片段的 URL 会被拒绝。
 - `refreshSeconds` 范围 15–3600（默认 60）；`warnPercent` 范围 50–99，`criticalPercent` 范围 51–100 且必须大于 `warnPercent`。
@@ -126,14 +126,14 @@ DSH Desktop 用户在 **插件 → 添加插件** 中填写 GitHub 地址或 Rel
 - 自动识别会检查 DSH 供应商的 `baseURL`（无法识别时回退到供应商 ID）。对于 One API / New API 中设置为「无限额度」的 API Key（中转站返回 `hard_limit_usd = 100000000`），中转站不会对该密钥暴露账户总余额，因此插件会显示该密钥的实际已用金额并标注「无限额度」，绝不虚报 1 亿美元余额；如需查看剩余余额与百分比，可在中转站后台为该密钥设置具体额度上限。
 - `z.ai / GLM`、`Kimi Code` 与 `OpenCode Zen Go` 的套餐接口属于供应商侧用量接口，可能变化。解析失败时保留上次成功读数并标为过期，不会编造数字。
 - Magpie 读数结合了 `GET /v1/magpie/quotas` 以及对 `GET /v1/magpie/accounts` 中自定义活跃上游的自动探测。当当前模型带有上游前缀（如 `anyrouter/...`）时，状态栏严格匹配该上游，未提供接口时如实提示，绝不回退显示其他上游账号的额度。
-- 设置页需要 DSH Web／Desktop。本包在 DSH `0.3.0-rc.3` 上构建并完成注册验证；未验证更旧或更新版本。
+- 设置页需要 DSH Web／Desktop。本包已在 DSH `0.4.0-rc.1`（Windows）上构建并完成注册验证；对 DSH `0.3.0-rc.3` 的支持保持不变。超出 `engines.dsh` 声明范围的宿主会被拒绝。
 - 自动测试不调用真实供应商账户；夹具测试不代表某个具体账号的返回结构或当前价格。
 
 ## 开发
 
 ```sh
 npm install
-npm run check       # 语法检查 + 72 项测试
+npm run check       # 语法检查 + 73 项测试
 npm pack --dry-run  # 检查实际发布文件
 ```
 
@@ -153,6 +153,6 @@ tests/                   配置、适配器、服务与客户端测试
 
 ## 致谢与许可
 
-用量查询是面向 DSH `0.3.0-rc.3` 独立设计并实现的插件。功能范围受 [takboo/dsh-usage-state](https://github.com/takboo/dsh-usage-state)（MIT）启发：在输入框上方显示当前供应商的余额或套餐额度。本项目是独立项目，不是该仓库的分叉，与该仓库作者无隶属关系，也未获其背书。各供应商名称与接口归各自所有者。
+用量查询是面向 DSH `0.3.0-rc.3` 独立设计并实现、并为 DSH `0.4.0-rc.1` 更新的插件。功能范围受 [takboo/dsh-usage-state](https://github.com/takboo/dsh-usage-state)（MIT）启发：在输入框上方显示当前供应商的余额或套餐额度。本项目是独立项目，不是该仓库的分叉，与该仓库作者无隶属关系，也未获其背书。各供应商名称与接口归各自所有者。
 
 [MIT](LICENSE)

@@ -81,3 +81,12 @@ The test suite runs without a DSH process or real credentials:
 
 Live account responses depend on the user's own provider accounts and are not
 exercised by `npm test`.
+
+The declared `engines.dsh` range (`^0.3.0-rc.3 || ^0.4.0-rc.1`) covers both DSH
+0.3.x and DSH 0.4.x. The DSH 0.4 upgrade guides do not rename or remove any
+surface used here: `webServer` route registration, `configEditor.entries/edit`,
+the `credentials` and `llm` services, the three Client slots, the client
+events (`api-session/status`, `connection/reset`), the `modelSelection`
+projection, the `--dsw-alias-*` theme tokens and the `window.__ModuleLoader__`
+browser factory format all still exist in DSH `0.4.0-rc.1`, so no source
+migration was required for 0.5.0.
